@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $src = $PSScriptRoot
 New-Item -ItemType Directory -Force pkg/Assets, obj, out | Out-Null
 
-cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /Fo:obj/ /Fe:pkg/probe.exe "$src/main.cpp" `
+cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /Fo:obj/ /Fe:pkg/probe.exe "$src/main.cpp" `
    /link /APPCONTAINER /SUBSYSTEM:WINDOWS WindowsApp.lib d3d11.lib d3d12.lib dxgi.lib d2d1.lib dwrite.lib
 if ($LASTEXITCODE) { throw 'compile failed' }
 
