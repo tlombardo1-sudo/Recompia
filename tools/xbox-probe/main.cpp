@@ -44,29 +44,71 @@ static void test_reserve(const wchar_t* name, unsigned long long at, unsigned lo
     if (p) VirtualFree(p, 0, MEM_RELEASE);
 }
 
-static void test_heap_alias() {
-    const unsigned long long size = 8ull << 30, heap = 0x7800000000ull, alias = 0x7300000000ull;
-    HANDLE sec = CreateFileMappingFromApp(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_RESERVE, size, nullptr);
-    check(L"8 GiB reserve-only section", sec != nullptr);
+static void unmap(void* v) { if (v) UnmapViewOfFile(v); }
+
+// Do two views share memory?
+static void shares(const wchar_t* name, char* a, char* b, bool reserved) {
+    if (!a || !b) return;
+    if (reserved && !VirtualAllocFromApp(a, 65536, MEM_COMMIT, PAGE_READWRITE)) { check(name, false); return; }
+    a[100] = 42;
+    if (reserved && !VirtualAllocFromApp(b, 65536, MEM_COMMIT, PAGE_READWRITE)) { check(name, false); return; }
+    line(L"%s  %s", b[100] == 42 ? L"PASS" : L"FAIL", name);
+}
+
+typedef void*(WINAPI* MapExFn)(HANDLE, DWORD, DWORD, DWORD, SIZE_T, void*);
+
+static void test_views(const wchar_t* kind, DWORD sec_flag, unsigned long long size) {
+    const unsigned long long heap = 0x7800000000ull, alias = 0x7300000000ull;
+    const SIZE_T view = 1 << 20;
+    line(L"-- %s section", kind);
+    HANDLE sec = CreateFileMappingFromApp(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | sec_flag, size, nullptr);
+    check(L"create", sec != nullptr);
     if (!sec) return;
-    auto map = [&](unsigned long long at) {
-        return static_cast<char*>(MapViewOfFile3FromApp(sec, GetCurrentProcess(), reinterpret_cast<void*>(at), 0,
-                                                        1 << 20, 0, PAGE_READWRITE, nullptr, 0));
+    const bool res = sec_flag == SEC_RESERVE;
+
+    // 1. system chooses the address
+    char* a = static_cast<char*>(MapViewOfFile3FromApp(sec, GetCurrentProcess(), nullptr, 0, view, 0, PAGE_READWRITE, nullptr, 0));
+    check(L"View3 any address", a != nullptr);
+    char* b = static_cast<char*>(MapViewOfFileFromApp(sec, FILE_MAP_ALL_ACCESS, 0, view));
+    check(L"ViewFromApp any address", b != nullptr);
+    shares(L"two views share memory", a, b, res);
+    unmap(a); unmap(b);
+
+    // 2. fixed address, direct
+    a = static_cast<char*>(MapViewOfFile3FromApp(sec, GetCurrentProcess(), reinterpret_cast<void*>(heap), 0, view, 0,
+                                                 PAGE_READWRITE, nullptr, 0));
+    check(L"View3 fixed address", a != nullptr);
+    unmap(a);
+
+    // 3. fixed address through a placeholder
+    auto holder = [&](unsigned long long at) -> char* {
+        void* p = VirtualAlloc2FromApp(GetCurrentProcess(), reinterpret_cast<void*>(at), view,
+                                       MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
+        check(L"placeholder reserve", p != nullptr);
+        if (!p) return nullptr;
+        void* v = MapViewOfFile3FromApp(sec, GetCurrentProcess(), p, 0, view, MEM_REPLACE_PLACEHOLDER,
+                                        PAGE_READWRITE, nullptr, 0);
+        check(L"View3 into placeholder", v != nullptr);
+        if (!v) VirtualFree(p, 0, MEM_RELEASE);
+        return static_cast<char*>(v);
     };
-    char* a = map(heap);
-    check(L"map heap view at 0x7800000000", a != nullptr);
-    char* b = map(alias);
-    check(L"map alias view at 0x7300000000", b != nullptr);
-    if (a && b) {
-        bool committed = VirtualAllocFromApp(a, 65536, MEM_COMMIT, PAGE_READWRITE) != nullptr;
-        check(L"commit inside view", committed);
-        if (committed) {
-            a[100] = 42;
-            check(L"alias sees heap write", b[100] == 42);
-        }
+    a = holder(heap);
+    b = holder(alias);
+    shares(L"placeholder views share memory", a, b, res);
+    unmap(a); unmap(b);
+
+    // 4. the desktop call the runtime uses today, if the console exports it
+    MEMORY_BASIC_INFORMATION mbi{};
+    VirtualQuery(reinterpret_cast<void*>(&CreateFileMappingFromApp), &mbi, sizeof mbi);
+    auto map_ex = reinterpret_cast<MapExFn>(GetProcAddress(static_cast<HMODULE>(mbi.AllocationBase), "MapViewOfFileEx"));
+    line(L"MapViewOfFileEx exported: %s", map_ex ? L"yes" : L"no");
+    if (map_ex) {
+        a = static_cast<char*>(map_ex(sec, FILE_MAP_ALL_ACCESS, 0, 0, view, reinterpret_cast<void*>(heap)));
+        check(L"MapViewOfFileEx fixed address", a != nullptr);
+        b = static_cast<char*>(map_ex(sec, FILE_MAP_ALL_ACCESS, 0, 0, view, reinterpret_cast<void*>(alias)));
+        shares(L"MapViewOfFileEx views share memory", a, b, res);
+        unmap(a); unmap(b);
     }
-    if (a) UnmapViewOfFile(a);
-    if (b) UnmapViewOfFile(b);
     CloseHandle(sec);
 }
 
@@ -98,22 +140,6 @@ static void test_protect() {
     VirtualFree(g_guard, 0, MEM_RELEASE);
 }
 
-static void list_drive(wchar_t letter) {
-    wchar_t pattern[] = {letter, L':', L'\\', L'*', 0};
-    WIN32_FIND_DATAW fd;
-    HANDLE f = FindFirstFileExFromAppW(pattern, FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
-    if (f == INVALID_HANDLE_VALUE) {
-        DWORD err = GetLastError();
-        if (err != ERROR_PATH_NOT_FOUND) line(L"drive %c: not readable, error %lu", letter, err);
-        return;
-    }
-    line(L"drive %c: readable, top level:", letter);
-    int n = 0;
-    do { line(L"    %s%s", fd.cFileName, (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? L"\\" : L""); }
-    while (++n < 8 && FindNextFileW(f, &fd));
-    FindClose(f);
-}
-
 static void test_d3d12() {
     com_ptr<ID3D12Device> dev;
     HRESULT hr = D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), dev.put_void());
@@ -128,16 +154,9 @@ static void test_d3d12() {
 }
 
 static void run_tests() {
-    line(L"Recompia Xbox probe 1");
-    line(L"memory limit: %llu MiB", winrt::Windows::System::MemoryManager::AppMemoryUsageLimit() >> 20);
-    test_reserve(L"reserve main image 0x7100000000", 0x7100000000ull, 256ull << 20);
-    test_reserve(L"reserve SDK base 0x7500000000", 0x7500000000ull, 256ull << 20);
-    test_reserve(L"reserve 8 GiB heap 0x7800000000", 0x7800000000ull, 8ull << 30);
-    test_reserve(L"reserve 4 GiB stacks 0x7C00000000", 0x7C00000000ull, 4ull << 30);
-    test_heap_alias();
-    test_protect();
-    test_d3d12();
-    for (wchar_t d = L'D'; d <= L'H'; ++d) list_drive(d);
+    line(L"Recompia Xbox probe 2: mapping");
+    test_views(L"8 GiB reserve", SEC_RESERVE, 8ull << 30);
+    test_views(L"64 MiB commit", SEC_COMMIT, 64ull << 20);
 }
 
 struct View : implements<View, IFrameworkViewSource, IFrameworkView> {
@@ -198,7 +217,7 @@ struct View : implements<View, IFrameworkViewSource, IFrameworkView> {
                                           reinterpret_cast<::IUnknown**>(dw.put())));
         com_ptr<IDWriteTextFormat> font;
         check_hresult(dw->CreateTextFormat(L"Consolas", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                                           DWRITE_FONT_STRETCH_NORMAL, 18.f, L"en-us", font.put()));
+                                           DWRITE_FONT_STRETCH_NORMAL, 16.f, L"en-us", font.put()));
         com_ptr<ID2D1SolidColorBrush> white;
         check_hresult(dc->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), white.put()));
 
