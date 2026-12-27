@@ -15,6 +15,19 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Ninja
+        run: choco install ninja -y --no-progress
+      - name: Texture tools
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          foreach ($l in (& cmd.exe /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set")) {
+            if ($l -match '^([^=]+)=(.*)$') { Set-Item "env:$($Matches[1])" $Matches[2] }
+          }
+          ./tools/textures/scripts/fetch_third_party.ps1
+          ./tools/textures/scripts/build.ps1
       - name: Build the graphics library and its test scene
         shell: cmd
         run: |
