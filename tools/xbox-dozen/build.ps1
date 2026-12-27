@@ -29,7 +29,10 @@ foreach ($line in (& cmd.exe /c "`"$vcvars`" x64 >nul && set")) {
 }
 $storeLib = (Join-Path $env:VCToolsInstallDir 'lib\x64\store').Replace('\', '/')
 if (-not (Test-Path $storeLib)) { throw 'the Store CRT is missing' }
-$linkArgs = "['/LIBPATH:$storeLib', 'WindowsApp.lib', '/APPCONTAINER']"
+$stubs = (Join-Path $work 'stubs.obj').Replace('\', '/')
+cl /nologo /c /O2 /MD "/Fo$stubs" (Join-Path $PSScriptRoot 'stubs.c')
+if ($LASTEXITCODE) { throw 'compiling stubs failed' }
+$linkArgs = "['/LIBPATH:$storeLib', '$stubs', 'WindowsApp.lib', '/APPCONTAINER']"
 $cross = Join-Path $work 'uwp-x64.cross.ini'
 @"
 [binaries]
