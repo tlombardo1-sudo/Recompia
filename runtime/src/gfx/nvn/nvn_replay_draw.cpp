@@ -101,6 +101,15 @@ VkViewport vk_viewport_of(float x, float y, float w, float h, uint32_t i) {
     return lower_left ? VkViewport{x, y, w, h, S.dr[i][0], S.dr[i][1]} : VkViewport{x, y + h, w, -h, S.dr[i][0], S.dr[i][1]};
 }
 
+static void cmd_viewports(VkCommandBuffer cb, uint32_t n, const VkViewport* vp) {
+    if (device().features().static_state) vkCmdSetViewport(cb, 0, 1, vp);
+    else vkCmdSetViewportWithCount(cb, n, vp);
+}
+static void cmd_scissors(VkCommandBuffer cb, uint32_t n, const VkRect2D* sc) {
+    if (device().features().static_state) vkCmdSetScissor(cb, 0, 1, sc);
+    else vkCmdSetScissorWithCount(cb, n, sc);
+}
+
 static void set_viewports_and_scissors() {
     VkCommandBuffer cb = F->cb;
     VkViewport vp[16];
@@ -132,16 +141,22 @@ static void set_viewports_and_scissors() {
             n = nvp;
             return true;
         };
-        if (changed(g_cmd.dsh.vp, g_cmd.dsh.nvp, vp)) vkCmdSetViewportWithCount(cb, nvp, vp); else ft::split_count(ft::kCntSkipped);
-        if (changed(g_cmd.dsh.sc, g_cmd.dsh.nsc, sc)) vkCmdSetScissorWithCount(cb, nvp, sc); else ft::split_count(ft::kCntSkipped);
+        if (changed(g_cmd.dsh.vp, g_cmd.dsh.nvp, vp)) cmd_viewports(cb, nvp, vp); else ft::split_count(ft::kCntSkipped);
+        if (changed(g_cmd.dsh.sc, g_cmd.dsh.nsc, sc)) cmd_scissors(cb, nvp, sc); else ft::split_count(ft::kCntSkipped);
         return;
     }
-    vkCmdSetViewportWithCount(cb, nvp, vp);
-    vkCmdSetScissorWithCount(cb, nvp, sc);
+    cmd_viewports(cb, nvp, vp);
+    cmd_scissors(cb, nvp, sc);
 }
 
 // ---- draws -------------------------------------------------------------------------------------------------------------------
 static const ShaderInfo* tcs_now();   // the program's control shader, or the generated pass-through one (below)
+static void cmd_vertex_buffers(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBuffer* buf, const VkDeviceSize* off,
+                               const VkDeviceSize* size, const VkDeviceSize* stride) {
+    if (device().features().static_state) vkCmdBindVertexBuffers(cb, first, n, buf, off);
+    else vkCmdBindVertexBuffers2(cb, first, n, buf, off, size, stride);
+}
+
 static bool build_key(GraphicsKey& key, VkPrimitiveTopology topo) {
     std::memset(&key, 0, sizeof key);
     key.stage[0] = S.stage[kVertex];
@@ -258,6 +273,43 @@ static bool build_key(GraphicsKey& key, VkPrimitiveTopology topo) {
     return true;
 }
 
+static bool restart_wanted(bool indexed, int index_type) {
+    return S.prim_restart && indexed &&
+           ((index_type == NVN_INDEX_TYPE_UNSIGNED_INT && S.restart_index == 0xffffffffu) || (index_type == NVN_INDEX_TYPE_UNSIGNED_SHORT && S.restart_index == 0xffffu) ||
+            (index_type == NVN_INDEX_TYPE_UNSIGNED_BYTE && S.restart_index == 0xffu));
+}
+
+// static_state: what set_dynamic_state would send, as part of the pipeline key. Needs the pass (P) to be begun.
+static FixedState fixed_state(bool indexed, int index_type) {
+    FixedState fx;
+    fx.cull = static_cast<uint8_t>(vk_cull_mode(S.poly.cull_face));
+    VkFrontFace ff = vk_front_face(S.poly.front_face);
+    if (S.window_origin == NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT) ff = ff == VK_FRONT_FACE_CLOCKWISE ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
+    fx.front = static_cast<uint8_t>(ff);
+    fx.discard = S.rasterizer_discard ? 1 : 0;
+    fx.restart = restart_wanted(indexed, index_type) ? 1 : 0;
+    const bool have_depth = P.depth_fmt != VK_FORMAT_UNDEFINED;
+    fx.depth_test = have_depth && S.ds.depth_test;
+    fx.depth_write = have_depth && !P.depth_ro && S.ds.depth_test && S.ds.depth_write;
+    fx.depth_cmp = static_cast<uint8_t>(vk_compare_op(S.ds.depth_func ? S.ds.depth_func : NVN_DEPTH_FUNC_LESS));
+    fx.depth_bounds_test = have_depth && S.depth_bounds && device().features().depth_bounds;
+    fx.stencil_test = P.has_stencil && S.ds.stencil_test;
+    if (fx.stencil_test)
+        for (int f = 0; f < 2; ++f) {
+            fx.stencil[f][0] = static_cast<uint8_t>(vk_stencil_op(S.ds.stencil_fail[f]));
+            fx.stencil[f][1] = static_cast<uint8_t>(vk_stencil_op(S.ds.depth_pass[f]));
+            fx.stencil[f][2] = static_cast<uint8_t>(vk_stencil_op(S.ds.depth_fail[f]));
+            fx.stencil[f][3] = static_cast<uint8_t>(vk_compare_op(S.ds.stencil_func[f] ? S.ds.stencil_func[f] : NVN_STENCIL_FUNC_ALWAYS));
+        }
+    const int off = S.poly.offset_enables;
+    const int mode = S.poly.polygon_mode;
+    fx.bias_enable = (mode == NVN_POLYGON_MODE_FILL && (off & NVN_POLYGON_OFFSET_ENABLE_FILL)) ||
+                     (mode == NVN_POLYGON_MODE_LINE && (off & NVN_POLYGON_OFFSET_ENABLE_LINE)) ||
+                     (mode == NVN_POLYGON_MODE_POINT && (off & NVN_POLYGON_OFFSET_ENABLE_POINT));
+    for (uint32_t b = 0; b < 16; ++b) fx.stride[b] = static_cast<uint16_t>(S.stream[b].stride);
+    return fx;
+}
+
 static void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, int index_type) {
     VkCommandBuffer cb = F->cb;
     const bool co = bind_coalesce_on();
@@ -267,25 +319,24 @@ static void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool ind
         ft::split_count(ft::kCntSkipped);
         return false;
     };
+    const bool fixed = device().features().static_state;
     if (dirty & kDynVp) set_viewports_and_scissors();
     if (dirty & kDynRaster) {
         const VkCullModeFlags cull = vk_cull_mode(S.poly.cull_face);
-        if (ch(g_cmd.dsh.cull, static_cast<uint32_t>(cull))) vkCmdSetCullMode(cb, cull);
+        if (!fixed && ch(g_cmd.dsh.cull, static_cast<uint32_t>(cull))) vkCmdSetCullMode(cb, cull);
         VkFrontFace ff = vk_front_face(S.poly.front_face);
         if (S.window_origin == NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT) ff = ff == VK_FRONT_FACE_CLOCKWISE ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;   // unflipped viewport
-        if (ch(g_cmd.dsh.front, static_cast<uint32_t>(ff))) vkCmdSetFrontFace(cb, ff);
-        if (ch(g_cmd.dsh.discard, static_cast<uint32_t>(S.rasterizer_discard ? 1 : 0))) vkCmdSetRasterizerDiscardEnable(cb, S.rasterizer_discard);
+        if (!fixed && ch(g_cmd.dsh.front, static_cast<uint32_t>(ff))) vkCmdSetFrontFace(cb, ff);
+        if (!fixed && ch(g_cmd.dsh.discard, static_cast<uint32_t>(S.rasterizer_discard ? 1 : 0))) vkCmdSetRasterizerDiscardEnable(cb, S.rasterizer_discard);
         const float lw = device().features().wide_lines ? std::max(1.0f, S.line_width) : 1.0f;
         if (ch(g_cmd.dsh.line_width, lw)) vkCmdSetLineWidth(cb, lw);
     }
-    if (topo != g_cmd.topo) {
+    if (!fixed && topo != g_cmd.topo) {
         vkCmdSetPrimitiveTopology(cb, topo);
         g_cmd.topo = topo;
     }
-    const bool restart = S.prim_restart && indexed &&
-                         ((index_type == NVN_INDEX_TYPE_UNSIGNED_INT && S.restart_index == 0xffffffffu) || (index_type == NVN_INDEX_TYPE_UNSIGNED_SHORT && S.restart_index == 0xffffu) ||
-                          (index_type == NVN_INDEX_TYPE_UNSIGNED_BYTE && S.restart_index == 0xffu));
-    if (!g_cmd.restart_valid || restart != g_cmd.restart || (!co && (dirty & kDynRaster))) {
+    const bool restart = restart_wanted(indexed, index_type);
+    if (!fixed && (!g_cmd.restart_valid || restart != g_cmd.restart || (!co && (dirty & kDynRaster)))) {
         vkCmdSetPrimitiveRestartEnable(cb, restart);
         g_cmd.restart = restart;
         g_cmd.restart_valid = true;
@@ -295,21 +346,21 @@ static void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool ind
         const bool dt = have_depth && S.ds.depth_test, dw = have_depth && !P.depth_ro && S.ds.depth_test && S.ds.depth_write;
         const VkCompareOp dc = vk_compare_op(S.ds.depth_func ? S.ds.depth_func : NVN_DEPTH_FUNC_LESS);
         const bool dbt = have_depth && S.depth_bounds && device().features().depth_bounds;
-        if (ch(g_cmd.dsh.depth_test, static_cast<uint32_t>(dt))) vkCmdSetDepthTestEnable(cb, dt);
-        if (ch(g_cmd.dsh.depth_write, static_cast<uint32_t>(dw))) vkCmdSetDepthWriteEnable(cb, dw);
-        if (ch(g_cmd.dsh.depth_cmp, static_cast<uint32_t>(dc))) vkCmdSetDepthCompareOp(cb, dc);
-        if (ch(g_cmd.dsh.depth_bounds_test, static_cast<uint32_t>(dbt))) vkCmdSetDepthBoundsTestEnable(cb, dbt);
+        if (!fixed && ch(g_cmd.dsh.depth_test, static_cast<uint32_t>(dt))) vkCmdSetDepthTestEnable(cb, dt);
+        if (!fixed && ch(g_cmd.dsh.depth_write, static_cast<uint32_t>(dw))) vkCmdSetDepthWriteEnable(cb, dw);
+        if (!fixed && ch(g_cmd.dsh.depth_cmp, static_cast<uint32_t>(dc))) vkCmdSetDepthCompareOp(cb, dc);
+        if (!fixed && ch(g_cmd.dsh.depth_bounds_test, static_cast<uint32_t>(dbt))) vkCmdSetDepthBoundsTestEnable(cb, dbt);
         if (S.depth_bounds && device().features().depth_bounds && ch(g_cmd.dsh.depth_bounds, std::array<float, 2>{S.db_near, S.db_far})) vkCmdSetDepthBounds(cb, S.db_near, S.db_far);
     }
     if (dirty & kDynStencil) {
         const bool ste = P.has_stencil && S.ds.stencil_test;
-        if (ch(g_cmd.dsh.stencil_test, static_cast<uint32_t>(ste))) vkCmdSetStencilTestEnable(cb, ste);
+        if (!fixed && ch(g_cmd.dsh.stencil_test, static_cast<uint32_t>(ste))) vkCmdSetStencilTestEnable(cb, ste);
         // with the test off the rest is not read; the draw that turns it on comes through here too and sends what differs then
         if (ste) for (int f = 0; f < 2; ++f) {
             const VkStencilFaceFlags face = f == 0 ? VK_STENCIL_FACE_FRONT_BIT : VK_STENCIL_FACE_BACK_BIT;
             const std::array<uint32_t, 5> op = {static_cast<uint32_t>(face), static_cast<uint32_t>(vk_stencil_op(S.ds.stencil_fail[f])), static_cast<uint32_t>(vk_stencil_op(S.ds.depth_pass[f])),
                                                 static_cast<uint32_t>(vk_stencil_op(S.ds.depth_fail[f])), static_cast<uint32_t>(vk_compare_op(S.ds.stencil_func[f] ? S.ds.stencil_func[f] : NVN_STENCIL_FUNC_ALWAYS))};
-            if (ch(g_cmd.dsh.stencil_op[f], op))
+            if (!fixed && ch(g_cmd.dsh.stencil_op[f], op))
                 vkCmdSetStencilOp(cb, face, static_cast<VkStencilOp>(op[1]), static_cast<VkStencilOp>(op[2]), static_cast<VkStencilOp>(op[3]), static_cast<VkCompareOp>(op[4]));
             if (ch(g_cmd.dsh.stencil_ref[f], static_cast<uint32_t>(S.stencil_ref[f]))) vkCmdSetStencilReference(cb, face, S.stencil_ref[f]);
             if (ch(g_cmd.dsh.stencil_cmask[f], static_cast<uint32_t>(S.stencil_vmask[f]))) vkCmdSetStencilCompareMask(cb, face, S.stencil_vmask[f]);
@@ -323,7 +374,7 @@ static void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool ind
         const bool bias = (mode == NVN_POLYGON_MODE_FILL && (off & NVN_POLYGON_OFFSET_ENABLE_FILL)) ||
                           (mode == NVN_POLYGON_MODE_LINE && (off & NVN_POLYGON_OFFSET_ENABLE_LINE)) ||
                           (mode == NVN_POLYGON_MODE_POINT && (off & NVN_POLYGON_OFFSET_ENABLE_POINT));
-        if (ch(g_cmd.dsh.bias_enable, static_cast<uint32_t>(bias))) vkCmdSetDepthBiasEnable(cb, bias);
+        if (!fixed && ch(g_cmd.dsh.bias_enable, static_cast<uint32_t>(bias))) vkCmdSetDepthBiasEnable(cb, bias);
         const float bclamp = device().features().depth_bias_clamp ? S.bias_clamp : 0.0f;
         if (ch(g_cmd.dsh.bias, std::array<float, 3>{S.bias_units, bclamp, S.bias_factor})) vkCmdSetDepthBias(cb, S.bias_units, bclamp, S.bias_factor);
     }
@@ -593,10 +644,20 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
     if (!g_drew_2d) note_first_2d();   // the first picture (note_frame_for_loading)
     if (g_cmd.prog_writes || g_xfb.active) { g_bar.pass_unsafe = true; gfx::work_mark(gfx::kWorkStorage); }
     const VkPrimitiveTopology topo = vk_topology(mode);
-    if ((g_cmd.dirty & kPipe) || topo != g_cmd.pipe_topo || !g_cmd.pipe || g_pipe_fbl != (P.fbl != 0) || g_pipe_unit != unscaled_shaders()) {
+    // static_state: compared at every draw, so no dirty bit can be missed (restart also follows the draw's index type)
+    static FixedState last_fixed;
+    FixedState fx;
+    bool fixed_changed = false;
+    if (device().features().static_state) {
+        fx = fixed_state(indexed, index_type);
+        fixed_changed = std::memcmp(&fx, &last_fixed, sizeof fx) != 0;
+    }
+    if (fixed_changed || (g_cmd.dirty & kPipe) || topo != g_cmd.pipe_topo || !g_cmd.pipe || g_pipe_fbl != (P.fbl != 0) || g_pipe_unit != unscaled_shaders()) {
         RpScope rp_(kRpPipe);
         GraphicsKey key;
         build_key(key, topo);
+        key.fixed = fx;
+        last_fixed = fx;
         key.fb_loop = P.fbl != 0 ? 1 : 0;   // the pass has an attachment in the feedback loop layout
         g_pipe_fbl = key.fb_loop != 0;
         if (g_pipe_unit != unscaled_shaders()) { g_pipe_unit = !g_pipe_unit; g_cmd.dirty |= kDesc; }   // the scales changed: so does the support buffer
@@ -678,7 +739,7 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
         uint32_t rfirst = 0, rn = 0;
         auto flush = [&] {
             if (!rn) return;
-            vkCmdBindVertexBuffers2(F->cb, rfirst, rn, rb, ro, rs, rst);
+            cmd_vertex_buffers(F->cb, rfirst, rn, rb, ro, rs, rst);
             if (rn > 1) ft::split_count(ft::kCntMerged, rn - 1);
             g_cmd.vb_bound_in_cb = true;
             rn = 0;
@@ -698,7 +759,7 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
                 rn = 1;
                 return;
             }
-            vkCmdBindVertexBuffers2(F->cb, binding, 1, &buf, &off, &size, &stride);
+            cmd_vertex_buffers(F->cb, binding, 1, &buf, &off, &size, &stride);
             g_cmd.vb_bound_in_cb = true;
         };
         // bindings in ascending order so that neighbours merge
@@ -721,7 +782,7 @@ static bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopolo
             // the pipeline's vertex binding strides are dynamic: a command buffer that never bound a vertex buffer must still bind one
             VkBuffer dummy = dummy_buffer();
             VkDeviceSize off = 0, size = 65536, stride = 0;
-            vkCmdBindVertexBuffers2(F->cb, 0, 1, &dummy, &off, &size, &stride);
+            cmd_vertex_buffers(F->cb, 0, 1, &dummy, &off, &size, &stride);
             g_cmd.vb_bound_in_cb = true;
             if (co) g_cmd.vbsh[0] = {dummy, off, size, stride, true};
         }

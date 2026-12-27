@@ -50,7 +50,8 @@ bool scaled_viewport(int axis, float k, float c) {
         vp.x < lim.viewportBoundsRange[0] || vp.x + vp.width > lim.viewportBoundsRange[1] ||
         std::min(vp.y, vp.y + vp.height) < lim.viewportBoundsRange[0] || std::max(vp.y, vp.y + vp.height) > lim.viewportBoundsRange[1])
         return false;
-    vkCmdSetViewportWithCount(F->cb, 1, &vp);
+    if (device().features().static_state) vkCmdSetViewport(F->cb, 0, 1, &vp);
+    else vkCmdSetViewportWithCount(F->cb, 1, &vp);
     return true;
 }
 

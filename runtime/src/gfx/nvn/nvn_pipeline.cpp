@@ -1024,7 +1024,14 @@ const VkPipelineDynamicStateCreateInfo* pipeline_dynamic_state() {
         VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_LINE_WIDTH};
     static const VkPipelineDynamicStateCreateInfo dy = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, nullptr, 0,
                                                         sizeof(dyn) / sizeof(dyn[0]), dyn};
-    return &dy;
+    // static_state: only Vulkan 1.0's dynamic states
+    static const VkDynamicState dyn10[] = {
+        VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_BLEND_CONSTANTS,
+        VK_DYNAMIC_STATE_DEPTH_BOUNDS, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
+        VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_LINE_WIDTH};
+    static const VkPipelineDynamicStateCreateInfo dy10 = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, nullptr, 0,
+                                                          sizeof(dyn10) / sizeof(dyn10[0]), dyn10};
+    return device().features().static_state ? &dy10 : &dy;
 }
 
 VkPipelineCache pipeline_cache_handle() {
@@ -1072,7 +1079,7 @@ VkPipeline build_graphics_pipeline(const GraphicsKey& key, const ProgLayout& lay
         va[nva++] = {a.location, a.binding, vf, a.offset};
         if (!binding_seen[a.binding]) {
             binding_seen[a.binding] = true;
-            vb[nvb++] = {a.binding, 0, key.binding_instance[a.binding] ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX};
+            vb[nvb++] = {a.binding, key.fixed.stride[a.binding], key.binding_instance[a.binding] ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX};
         }
     }
     VkPipelineVertexInputStateCreateInfo vi = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
@@ -1097,6 +1104,17 @@ VkPipeline build_graphics_pipeline(const GraphicsKey& key, const ProgLayout& lay
     rs.lineWidth = 1.0f;
     rs.cullMode = VK_CULL_MODE_NONE;
     rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    const bool fixed = device().features().static_state;
+    const FixedState& fx = key.fixed;
+    if (fixed) {
+        vp.viewportCount = 1;   // such drivers (dzn) have no multiViewport
+        vp.scissorCount = 1;
+        rs.cullMode = fx.cull;
+        rs.frontFace = static_cast<VkFrontFace>(fx.front);
+        rs.rasterizerDiscardEnable = fx.discard;
+        rs.depthBiasEnable = fx.bias_enable;
+        ia.primitiveRestartEnable = fx.restart;
+    }
 
     VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = static_cast<VkSampleCountFlagBits>(key.samples ? key.samples : 1);
@@ -1109,6 +1127,20 @@ VkPipeline build_graphics_pipeline(const GraphicsKey& key, const ProgLayout& lay
 
     VkPipelineDepthStencilStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     ds.maxDepthBounds = 1.0f;
+    if (fixed) {
+        ds.depthTestEnable = fx.depth_test;
+        ds.depthWriteEnable = fx.depth_write;
+        ds.depthCompareOp = static_cast<VkCompareOp>(fx.depth_cmp);
+        ds.depthBoundsTestEnable = fx.depth_bounds_test;
+        ds.stencilTestEnable = fx.stencil_test;
+        VkStencilOpState* face[2] = {&ds.front, &ds.back};
+        for (int f = 0; f < 2; ++f) {
+            face[f]->failOp = static_cast<VkStencilOp>(fx.stencil[f][0]);
+            face[f]->passOp = static_cast<VkStencilOp>(fx.stencil[f][1]);
+            face[f]->depthFailOp = static_cast<VkStencilOp>(fx.stencil[f][2]);
+            face[f]->compareOp = static_cast<VkCompareOp>(fx.stencil[f][3]);
+        }
+    }
 
     VkPipelineColorBlendAttachmentState cba[8];
     for (uint32_t i = 0; i < key.color_count && i < 8; ++i) {

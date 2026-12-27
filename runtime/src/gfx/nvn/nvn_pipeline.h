@@ -59,6 +59,18 @@ struct KeyAttr {
     uint32_t format = 0;                        // VkFormat
 };
 
+// The state that is dynamic on Vulkan 1.3 devices, for those without it (DeviceFeatures::static_state). All zero otherwise.
+struct FixedState {
+    uint8_t cull = 0, front = 0, discard = 0;                    // VkCullModeFlags, VkFrontFace, bool
+    uint8_t depth_test = 0, depth_write = 0, depth_cmp = 0, depth_bounds_test = 0;
+    uint8_t stencil_test = 0;
+    uint8_t stencil[2][4] = {};                                  // front, back: fail, pass, depth fail, compare
+    uint8_t bias_enable = 0, restart = 0;
+    uint8_t pad_[6] = {};
+    uint16_t stride[16] = {};                                    // per vertex binding
+};
+static_assert(sizeof(FixedState) == 56, "FixedState has no padding");
+
 struct GraphicsKey {
     const ShaderInfo* stage[3] = {};            // vertex, fragment, geometry
     uint32_t color_format[8] = {};              // VkFormat per attachment slot (0 = unused slot)
@@ -90,6 +102,7 @@ struct GraphicsKey {
     // Tessellation control and evaluation stages (null: none). Last, so that the prewarm key file keeps its record layout (it records the bytes
     // before these and never a tessellated key). A key with them has topology PATCH_LIST and patch_control_points = the NVN patch size.
     const ShaderInfo* tess[2] = {};
+    FixedState fixed{};                         // after tess: not recorded in the prewarm key file
     bool operator==(const GraphicsKey& o) const;
     uint64_t hash() const;
 };

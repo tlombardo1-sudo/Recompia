@@ -385,7 +385,7 @@ void prewarm_init() {
         if (g_inited) return;
         g_inited = true;
         g_stop = false;
-        g_enabled = config_get_bool("nvn", "prewarm", true);
+        g_enabled = config_get_bool("nvn", "prewarm", true) && !device().features().static_state;   // the key file cannot hold FixedState
         g_path = config_get_str("nvn", "pipeline_keys", "pipeline_keys.bin");
         if (!g_enabled || g_path.empty()) {
             g_enabled = false;

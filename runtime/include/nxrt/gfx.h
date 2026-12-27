@@ -122,6 +122,7 @@ struct DeviceFeatures {
     bool vertex_pipeline_stores = false;  // vertexPipelineStoresAndAtomics (Mali: no; storage writes in vertex, tessellation, geometry shaders)
     bool image_cube_array = false, shader_draw_parameters = false, sampler_mirror_clamp_to_edge = false;
     bool descriptor_indexing = false, host_query_reset = false;
+    bool static_state = false;   // no extended dynamic state (Vulkan 1.2, or [gfx] static_state): it is part of each pipeline
     bool fragment_shader_interlock = false, depth_clip_control = false, depth_clip_enable = false, custom_border_color = false;
     bool extended_dynamic_state3 = false, vertex_input_dynamic_state = false;
     bool graphics_pipeline_library = false;   // VK_EXT_graphics_pipeline_library (pipelines linked from separately compiled parts, S24)

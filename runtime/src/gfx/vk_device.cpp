@@ -876,6 +876,11 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         features_.graphics_pipeline_library = gp.graphicsPipelineLibraryIndependentInterpolationDecoration == VK_TRUE;
         NXLOG_I(kTag, "pipeline libraries: fast linking %d, independent interpolation decoration %d", gp.graphicsPipelineLibraryFastLinking, gp.graphicsPipelineLibraryIndependentInterpolationDecoration);
     }
+    features_.static_state = props_.apiVersion < VK_API_VERSION_1_3 || config_get_bool("gfx", "static_state", false);
+    if (features_.static_state) {
+        features_.graphics_pipeline_library = false;   // the parts are built for dynamic state
+        NXLOG_I(kTag, "static pipeline state: no extended dynamic state, no pipeline libraries, no prewarm");
+    }
     features_.hdr_metadata = x_hdrmd;
     features_.present_id = x_pid && apid.presentId;
     features_.present_wait = x_pw && apw.presentWait && features_.present_id;
