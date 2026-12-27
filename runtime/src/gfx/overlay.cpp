@@ -139,7 +139,7 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
     io.DisplaySize = ImVec2(static_cast<float>(e.width), static_cast<float>(e.height));
 
     ImGui_ImplVulkan_InitInfo ii = {};
-    ii.ApiVersion = VK_API_VERSION_1_3;
+    ii.ApiVersion = std::min<uint32_t>(VK_API_VERSION_1_3, ctx.device->properties().apiVersion);
     ii.Instance = ctx.device->instance();
     ii.PhysicalDevice = ctx.device->physical();
     ii.Device = ctx.device->device();

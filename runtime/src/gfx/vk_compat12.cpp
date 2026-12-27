@@ -38,6 +38,36 @@ VKAPI_ATTR void VKAPI_CALL blit_image2(VkCommandBuffer cb, const VkBlitImageInfo
                    info->filter);
 }
 
+VKAPI_ATTR void VKAPI_CALL copy_buffer_to_image2(VkCommandBuffer cb, const VkCopyBufferToImageInfo2* info) {
+    std::vector<VkBufferImageCopy> r;
+    r.reserve(info->regionCount);
+    for (uint32_t i = 0; i < info->regionCount; ++i) {
+        const VkBufferImageCopy2& s = info->pRegions[i];
+        r.push_back({s.bufferOffset, s.bufferRowLength, s.bufferImageHeight, s.imageSubresource, s.imageOffset, s.imageExtent});
+    }
+    vkCmdCopyBufferToImage(cb, info->srcBuffer, info->dstImage, info->dstImageLayout, info->regionCount, r.data());
+}
+
+VKAPI_ATTR void VKAPI_CALL copy_image_to_buffer2(VkCommandBuffer cb, const VkCopyImageToBufferInfo2* info) {
+    std::vector<VkBufferImageCopy> r;
+    r.reserve(info->regionCount);
+    for (uint32_t i = 0; i < info->regionCount; ++i) {
+        const VkBufferImageCopy2& s = info->pRegions[i];
+        r.push_back({s.bufferOffset, s.bufferRowLength, s.bufferImageHeight, s.imageSubresource, s.imageOffset, s.imageExtent});
+    }
+    vkCmdCopyImageToBuffer(cb, info->srcImage, info->srcImageLayout, info->dstBuffer, info->regionCount, r.data());
+}
+
+VKAPI_ATTR void VKAPI_CALL resolve_image2(VkCommandBuffer cb, const VkResolveImageInfo2* info) {
+    std::vector<VkImageResolve> r;
+    r.reserve(info->regionCount);
+    for (uint32_t i = 0; i < info->regionCount; ++i) {
+        const VkImageResolve2& s = info->pRegions[i];
+        r.push_back({s.srcSubresource, s.srcOffset, s.dstSubresource, s.dstOffset, s.extent});
+    }
+    vkCmdResolveImage(cb, info->srcImage, info->srcImageLayout, info->dstImage, info->dstImageLayout, info->regionCount, r.data());
+}
+
 }  // namespace
 
 void install_vulkan12_fallbacks() {
@@ -52,6 +82,9 @@ void install_vulkan12_fallbacks() {
     vkCmdCopyBuffer2 = copy_buffer2;
     vkCmdCopyImage2 = copy_image2;
     vkCmdBlitImage2 = blit_image2;
+    vkCmdCopyBufferToImage2 = copy_buffer_to_image2;
+    vkCmdCopyImageToBuffer2 = copy_image_to_buffer2;
+    vkCmdResolveImage2 = resolve_image2;
 }
 
 }  // namespace nxrt::gfx

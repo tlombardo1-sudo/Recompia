@@ -31,6 +31,7 @@
 #include "vk_gauges.h"
 #include "vk_perf_facts.h"
 #include "extras/temporal.h"
+#include "vk_compat12.h"
 #include "vk_work_track.h"   // the replay's record of GPU work since its last full barrier
 #if defined(__APPLE__)
 #include <dlfcn.h>
@@ -469,7 +470,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     }
     uint32_t inst_version = 0;
     vkEnumerateInstanceVersion(&inst_version);
-    if (inst_version < VK_API_VERSION_1_3) return fail("Vulkan 1.3 is required; the loader offers less");
+    if (inst_version < VK_API_VERSION_1_2) return fail("Vulkan 1.2 or later is required; the loader offers less");
 
     if (!headless && !platform::has_window()) return fail("no platform window: create one (platform::create_window) or run headless");
 
@@ -542,7 +543,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     app.applicationVersion = 1;
     app.pEngineName = "nxrt";
     app.engineVersion = 1;
-    app.apiVersion = VK_API_VERSION_1_3;
+    app.apiVersion = inst_version < VK_API_VERSION_1_3 ? VK_API_VERSION_1_2 : VK_API_VERSION_1_3;
     VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ici.pApplicationInfo = &app;
     ici.enabledLayerCount = static_cast<uint32_t>(inst_layers.size());
@@ -600,12 +601,25 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         c.luid_valid = idp.deviceLUIDValid == VK_TRUE;
         std::memcpy(c.luid, idp.deviceLUID, VK_LUID_SIZE);
         std::memcpy(c.uuid, idp.deviceUUID, VK_UUID_SIZE);
-        if (p.apiVersion < VK_API_VERSION_1_3) { c.eligible = false; c.why = "Vulkan 1.3 not supported"; }
+        // 1.3, or 1.2 with dynamic rendering and synchronization2 as extensions (Mesa's dzn)
+        if (p.apiVersion < VK_API_VERSION_1_2) { c.eligible = false; c.why = "Vulkan 1.2 not supported"; }
+        if (c.eligible && p.apiVersion < VK_API_VERSION_1_3) {
+            uint32_t ne = 0;
+            vkEnumerateDeviceExtensionProperties(devs[i], nullptr, &ne, nullptr);
+            std::vector<VkExtensionProperties> ex(ne);
+            vkEnumerateDeviceExtensionProperties(devs[i], nullptr, &ne, ex.data());
+            int found = 0;
+            for (auto& e : ex)
+                found += !std::strcmp(e.extensionName, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME) ||
+                         !std::strcmp(e.extensionName, VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+            if (found != 2) { c.eligible = false; c.why = "Vulkan 1.2 without dynamic rendering / synchronization2"; }
+        }
         if (c.eligible) {
-            VkPhysicalDeviceVulkan13Features f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
-            VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f13};
+            VkPhysicalDeviceDynamicRenderingFeatures dr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES};
+            VkPhysicalDeviceSynchronization2Features s2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES, &dr};
+            VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &s2};
             vkGetPhysicalDeviceFeatures2(devs[i], &f2);
-            if (!f13.dynamicRendering || !f13.synchronization2) { c.eligible = false; c.why = "dynamic rendering / synchronization2 missing"; }
+            if (!dr.dynamicRendering || !s2.synchronization2) { c.eligible = false; c.why = "dynamic rendering / synchronization2 missing"; }
         }
         if (c.eligible && !headless) {
             uint32_t ne = 0;
@@ -670,7 +684,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         usable.push_back({gpus_[i].name, gpus_[i].type, gpus_[i].vram_bytes});
         usable_to_all.push_back(i);
     }
-    if (usable.empty()) return fail("no usable Vulkan 1.3 GPU");
+    if (usable.empty()) return fail("no usable Vulkan 1.2 or 1.3 GPU");
     std::string want = lower(gpu_want);
     bool numeric = !want.empty() && want.size() <= 2 && std::isdigit(static_cast<unsigned char>(want[0]));
     if (numeric) {
@@ -798,7 +812,18 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     const bool x_fault = add_ext(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, &afault);
     compression_query_ = config_get_bool("prof", "image_compression", false) && add_ext(VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME, &aicc);
     // availability query: one chain holding all the structs
-    a11.pNext = &a12; a12.pNext = &a13; a13.pNext = chain;
+    // below 1.3 the 1.3 struct is not allowed: the two features come from their extensions' structs, and a13 stays all zero
+    const bool api12 = props_.apiVersion < VK_API_VERSION_1_3;
+    VkPhysicalDeviceDynamicRenderingFeatures adr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES};
+    VkPhysicalDeviceSynchronization2Features as2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES};
+    a11.pNext = &a12;
+    if (api12) {
+        dev_exts.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+        dev_exts.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+        a12.pNext = &adr; adr.pNext = &as2; as2.pNext = chain;
+    } else {
+        a12.pNext = &a13; a13.pNext = chain;
+    }
     VkPhysicalDeviceFeatures2 avail = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &a11};
     vkGetPhysicalDeviceFeatures2(physical_, &avail);
     // the same chain, as it was filled in, enables everything that is available (minus robustness, which costs speed)
@@ -905,7 +930,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         VkPhysicalDeviceProperties2 pp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &p13};
         vkGetPhysicalDeviceProperties2(physical_, &pp);
         limits_.min_imported_host_alignment = features_.external_memory_host ? xh.minImportedHostPointerAlignment : 0;
-        limits_.max_buffer_size = p13.maxBufferSize;
+        limits_.max_buffer_size = p13.maxBufferSize ? p13.maxBufferSize : p11.maxMemoryAllocationSize;   // 1.2 has no maxBufferSize
         limits_.subgroup_size = p11.subgroupSize;
         limits_.subgroup_ops = p11.subgroupSupportedOperations;
         limits_.subgroup_stages = p11.subgroupSupportedStages;
@@ -962,7 +987,9 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     dci.ppEnabledExtensionNames = dev_exts.data();
     r = vkCreateDevice(physical_, &dci, nullptr, &device_);
     if (r != VK_SUCCESS) return fail("vkCreateDevice failed (" + std::to_string(r) + ")");
-    volkLoadDevice(device_); install_work_track();   // vk_work_track.h
+    volkLoadDevice(device_);
+    if (api12) install_vulkan12_fallbacks();
+    install_work_track();   // vk_work_track.h
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
     if (qci[0].queueCount == 2) vkGetDeviceQueue(device_, queue_family_, 1, &frame_queue_);
     if (aux_family != UINT32_MAX) {
@@ -998,7 +1025,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     aci.physicalDevice = physical_;
     aci.device = device_;
     aci.instance = instance_;
-    aci.vulkanApiVersion = VK_API_VERSION_1_3;
+    aci.vulkanApiVersion = api12 ? VK_API_VERSION_1_2 : VK_API_VERSION_1_3;
     aci.pVulkanFunctions = &vf;
     // [gfx] vma_block_mb (0 = VMA's default, 256 MiB blocks on a large heap): the size of VMA's shared blocks. On a phone (a device that
     // imports AHardwareBuffers, features_.ahb_import) the default is 64: freed images left ~300 MiB of empty space in 256 MiB blocks, and
