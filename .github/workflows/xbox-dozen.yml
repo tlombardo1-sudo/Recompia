@@ -21,6 +21,8 @@ jobs:
           python -m pip install --quiet meson ninja mako pyyaml packaging
       - name: Build Dozen for UWP
         run: pwsh -NoProfile -File tools/xbox-dozen/build.ps1
+      - name: Package probe
+        run: pwsh -NoProfile -File tools/xbox-dozen/package.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: xbox-dozen
