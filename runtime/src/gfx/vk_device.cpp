@@ -465,7 +465,20 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
             return fail("no Vulkan loader found (libvulkan.so)");
         }
 #else
-        if (volkInitialize() != VK_SUCCESS) return fail("no Vulkan loader found (vulkan-1.dll)");
+        // [gfx] vulkan_icd: a driver DLL to use without the Vulkan loader (Xbox has none: Mesa's vulkan_dzn.dll in the package)
+        if (const std::string icd = config_get_str("gfx", "vulkan_icd", ""); !icd.empty()) {
+            const std::wstring wide(icd.begin(), icd.end());   // a plain ASCII file name
+            HMODULE dll = LoadPackagedLibrary(wide.c_str(), 0);
+            if (!dll) dll = LoadLibraryW(wide.c_str());        // unpackaged (desktop) runs
+            auto gipa = dll ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(dll, "vk_icdGetInstanceProcAddr")) : nullptr;
+            if (!gipa) return fail("[gfx] vulkan_icd: could not load " + icd);
+            volkInitializeCustom(gipa);
+            // layers are the loader's job: a bare driver has none to list
+            if (!vkEnumerateInstanceLayerProperties)
+                vkEnumerateInstanceLayerProperties = [](uint32_t* count, VkLayerProperties*) -> VkResult { *count = 0; return VK_SUCCESS; };
+        } else if (volkInitialize() != VK_SUCCESS) {
+            return fail("no Vulkan loader found (vulkan-1.dll)");
+        }
 #endif
     }
     uint32_t inst_version = 0;
