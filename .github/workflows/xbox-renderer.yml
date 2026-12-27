@@ -15,6 +15,13 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: LLVM (the version the release workflow uses)
+        shell: pwsh
+        run: |
+          $msi = "$env:RUNNER_TEMP\llvm.msi"
+          Invoke-WebRequest "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.4/LLVM-23.1.4-win64.msi" -OutFile $msi -MaximumRetryCount 5 -RetryIntervalSec 30
+          Start-Process msiexec -Wait -ArgumentList '/i', $msi, '/qn'
+          'C:\Program Files\LLVM\bin' >> $env:GITHUB_PATH
       - name: Ninja
         run: choco install ninja -y --no-progress
       - name: Texture tools
@@ -33,5 +40,5 @@ jobs:
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VS=%%i"
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cmake -S runtime -B build/rt -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl || exit /b 1
+          cmake -S runtime -B build/rt -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe" -DCMAKE_CXX_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe" || exit /b 1
           cmake --build build/rt --target nxrt_gfx_demo -- -k 0
