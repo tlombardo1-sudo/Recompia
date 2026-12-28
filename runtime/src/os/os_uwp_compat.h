@@ -7,6 +7,12 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <string>
+#include <cstring>
+
+// windows.h's leftovers, which clash with ordinary names in the runtime.
+#undef near
+#undef far
+#undef small
 
 // Exported by WindowsApp.lib and tested on Series X (write watching); only the declarations are hidden.
 extern "C" __declspec(dllimport) PVOID WINAPI AddVectoredExceptionHandler(ULONG first, PVECTORED_EXCEPTION_HANDLER handler);
@@ -58,3 +64,44 @@ inline BOOL WINAPI IsBadReadPtr(const void* p, UINT_PTR size) {
 
 // Crash reports lose the reserved stack for overflows.
 inline BOOL WINAPI SetThreadStackGuarantee(PULONG) { return TRUE; }
+
+// [section] key=value, enough for the one setting read through this call.
+inline DWORD WINAPI GetPrivateProfileStringA(LPCSTR section, LPCSTR key, LPCSTR def, LPSTR out, DWORD size, LPCSTR path) {
+    std::string value = def ? def : "", line, data;
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
+        char buf[4096];
+        DWORD got = 0;
+        while (ReadFile(f, buf, sizeof buf, &got, nullptr) && got) data.append(buf, got);
+        CloseHandle(f);
+    }
+    auto trim = [](std::string s) {
+        const size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
+        return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+    };
+    bool inside = false;
+    if (data.rfind("\xEF\xBB\xBF", 0) == 0) data.erase(0, 3);
+    for (size_t at = 0; at < data.size();) {
+        size_t end = data.find('\n', at);
+        if (end == std::string::npos) end = data.size();
+        line = trim(data.substr(at, end - at));
+        at = end + 1;
+        if (line.size() > 1 && line.front() == '[' && line.back() == ']') {
+            inside = !_stricmp(line.substr(1, line.size() - 2).c_str(), section);
+        } else if (inside) {
+            const size_t eq = line.find('=');
+            if (eq != std::string::npos && !_stricmp(trim(line.substr(0, eq)).c_str(), key)) { value = trim(line.substr(eq + 1)); break; }
+        }
+    }
+    if (!size) return 0;
+    const DWORD n = static_cast<DWORD>(value.size() < size - 1 ? value.size() : size - 1);
+    std::memcpy(out, value.data(), n);
+    out[n] = 0;
+    return n;
+}
+
+// Only the DLSS frame generation path asks for a window's instance, and that is not built for Xbox.
+#ifndef GWLP_HINSTANCE
+#define GWLP_HINSTANCE (-6)
+#endif
+inline LONG_PTR WINAPI GetWindowLongPtrW(HWND, int) { return 0; }
