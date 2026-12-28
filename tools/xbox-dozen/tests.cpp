@@ -28,7 +28,7 @@ static void line(const wchar_t* fmt, ...) {
 }
 
 static void run_tests() {
-    line(L"Recompia Xbox probe 7: which D3D12 call breaks the draw");
+    line(L"Recompia Xbox probe 8: draw with the view mask fix");
     HMODULE dll = LoadPackagedLibrary(L"vulkan_dzn.dll", 0);
     if (!dll) { line(L"FAIL  load vulkan_dzn.dll, error %lu", GetLastError()); return; }
     auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(dll, "vk_icdGetInstanceProcAddr"));

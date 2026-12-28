@@ -21,6 +21,8 @@ function Patch-File([string] $rel, [string] $old, [string] $new) {
 }
 # UWP apps have no console window.
 Patch-File "src\util\os_misc.c" "#if !defined(_GAMING_XBOX)`n   if(GetConsoleWindow()" "#if !defined(_GAMING_XBOX) && !defined(MESA_UWP)`n   if(GetConsoleWindow()"
+# Xbox: SetViewInstanceMask makes a command list without view instancing fail to close. Only call it for multiview.
+Patch-File "src\microsoft\vulkan\dzn_cmd_buffer.c" "         else`n            view_instance_mask = 1;" "#ifndef MESA_UWP`n         else`n            view_instance_mask = 1;`n#endif"
 
 python (Join-Path $PSScriptRoot 'patch_wsi.py') (Join-Path $src 'src\vulkan\wsi\wsi_common_win32.cpp')
 if ($LASTEXITCODE) { throw 'patching the window code failed' }
