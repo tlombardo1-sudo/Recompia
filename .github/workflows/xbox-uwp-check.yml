@@ -3,11 +3,12 @@ name: Xbox app build
 on:
   push:
     branches: [xbox-probe]
-    paths: ['runtime/**', 'tools/xbox-dozen/uwp_report.py', '.github/workflows/xbox-uwp-check.yml']
+    paths: ['runtime/**', 'tools/xbox-dozen/package_renderer.ps1', 'tools/xbox-dozen/uwp_report.py', '.github/workflows/xbox-uwp-check.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -44,3 +45,18 @@ jobs:
           cmake --build build/rt --target nxrt_xbox_demo -- -k 0 > uwp.log 2>&1
           type uwp.log
           python tools/xbox-dozen/uwp_report.py uwp.log
+      - name: Package with the patched Dozen driver
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if (-not (Test-Path build/rt/nxrt_xbox_demo.exe)) { throw 'nxrt_xbox_demo.exe was not built' }
+          $id = gh run list -R $env:GITHUB_REPOSITORY --workflow xbox-dozen.yml --branch xbox-probe --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+          gh run download $id -R $env:GITHUB_REPOSITORY -n xbox-dozen -D dozen
+          if ($LASTEXITCODE) { throw 'no Dozen build to take the driver from' }
+          ./tools/xbox-dozen/package_renderer.ps1 -Exe build/rt/nxrt_xbox_demo.exe -ProbeAppx dozen/RecompiaProbe.appx
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xbox-renderer
+          path: out/*
+          if-no-files-found: error
