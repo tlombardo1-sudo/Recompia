@@ -73,7 +73,7 @@ static bool sampler_handle(const BindingDesc& d, const DescriptorBinding& b, uin
 // The Nearest part of the scene upscaler's override as one word (count and textures).
 static uint64_t su_near_key() {
     uint64_t k = g_su.near_n;
-    for (uint32_t i = 0; i < g_su.near_n; ++i) k = fnv_step(k, reinterpret_cast<uint64_t>(g_su.near[i]));
+    for (uint32_t i = 0; i < g_su.near_n; ++i) k = fnv_step(k, reinterpret_cast<uint64_t>(g_su.near_tex[i]));
     return k;
 }
 // Fills m with the current inputs of set set of pl; false when the set cannot be reused (a binding of another kind, too many bindings).

@@ -723,7 +723,7 @@ void scene_stretch_for_draw(const ProgLayout& pl) {
             const bool smaller = se.width < te.width || se.height < te.height;
             // a scene_scale below 100 always puts the scene in the top-left of full-size targets, published fraction or not
             if (!smaller && fx >= 1.0f && fy >= 1.0f && extras::upscale_scene_scale() >= 100) return;   // a 1:1 copy
-            g_su.near[g_su.near_n++] = r.tex;
+            g_su.near_tex[g_su.near_n++] = r.tex;
             static Texture* told = nullptr;
             if (told != r.tex) {
                 told = r.tex;

@@ -100,3 +100,51 @@ inline DWORD WINAPI GetPrivateProfileStringA(LPCSTR section, LPCSTR key, LPCSTR 
 #define GWLP_HINSTANCE (-6)
 #endif
 inline LONG_PTR WINAPI GetWindowLongPtrW(HWND, int) { return 0; }
+
+// Diagnostics and desktop conveniences an app cannot use: they report "nothing" and the callers carry on.
+inline BOOL WINAPI QueryThreadCycleTime(HANDLE, PULONG64) { return FALSE; }
+inline DWORD WINAPI GetGuiResources(HANDLE, DWORD) { return 0; }
+#ifndef GR_GDIOBJECTS
+#define GR_GDIOBJECTS 0
+#define GR_USEROBJECTS 1
+#endif
+#ifndef TH32CS_SNAPTHREAD
+#define TH32CS_SNAPTHREAD 0x4u
+typedef struct tagTHREADENTRY32 {
+    DWORD dwSize, cntUsage, th32ThreadID, th32OwnerProcessID;
+    LONG tpBasePri, tpDeltaPri;
+    DWORD dwFlags;
+} THREADENTRY32, *LPTHREADENTRY32;
+#endif
+// Only ever called on the runtime's own process.
+inline BOOL WINAPI ReadProcessMemory(HANDLE, LPCVOID from, LPVOID to, SIZE_T size, SIZE_T* done) {
+    const bool ok = !IsBadReadPtr(from, size);
+    if (ok) std::memcpy(to, from, size);
+    if (done) *done = ok ? size : 0;
+    return ok;
+}
+#ifndef UNDNAME_NO_ACCESS_SPECIFIERS
+#define UNDNAME_NO_ALLOCATION_LANGUAGE 0x0010
+#define UNDNAME_NO_ACCESS_SPECIFIERS 0x0080
+#define UNDNAME_NO_MEMBER_TYPE 0x0200
+#endif
+inline DWORD WINAPI UnDecorateSymbolName(PCSTR, PSTR, DWORD, DWORD) { return 0; }
+#ifndef HANDLE_FLAG_INHERIT
+#define HANDLE_FLAG_INHERIT 0x1u
+#endif
+#ifndef STARTF_USESTDHANDLES
+#define STARTF_USESTDHANDLES 0x100u
+#endif
+#ifndef SW_SHOWNORMAL
+#define SW_SHOWNORMAL 1
+#endif
+inline HINSTANCE WINAPI ShellExecuteA(HWND, LPCSTR, LPCSTR, LPCSTR, LPCSTR, INT) { return nullptr; }
+inline DWORD WINAPI CM_Get_Device_ID_List_SizeW(PULONG, PCWSTR, ULONG) { return 1; }
+inline DWORD WINAPI CM_Get_Device_ID_ListW(PCWSTR, PWSTR, ULONG, ULONG) { return 1; }
+// Timer resolution and the audio thread's priority class are left to the system.
+inline UINT WINAPI timeBeginPeriod(UINT) { return 0; }
+inline UINT WINAPI timeEndPeriod(UINT) { return 0; }
+#ifndef AVRT_PRIORITY_HIGH
+#define AVRT_PRIORITY_HIGH 1
+#endif
+inline HANDLE WINAPI AvSetMmThreadCharacteristicsW(LPCWSTR, LPDWORD) { return nullptr; }
