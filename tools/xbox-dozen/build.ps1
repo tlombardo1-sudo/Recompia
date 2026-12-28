@@ -22,6 +22,9 @@ function Patch-File([string] $rel, [string] $old, [string] $new) {
 # UWP apps have no console window.
 Patch-File "src\util\os_misc.c" "#if !defined(_GAMING_XBOX)`n   if(GetConsoleWindow()" "#if !defined(_GAMING_XBOX) && !defined(MESA_UWP)`n   if(GetConsoleWindow()"
 
+python (Join-Path $PSScriptRoot 'patch_wsi.py') (Join-Path $src 'src\vulkan\wsi\wsi_common_win32.cpp')
+if ($LASTEXITCODE) { throw 'patching the window code failed' }
+
 $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
 $vcvars = Join-Path $vsRoot 'VC\Auxiliary\Build\vcvarsall.bat'
 foreach ($line in (& cmd.exe /c "`"$vcvars`" x64 >nul && set")) {
