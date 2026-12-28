@@ -2,6 +2,7 @@
 // SDL3 platform layer: a window at a place the caller chooses (platform.h: display_work_area, display_bounds, place_window,
 // window_rect, set_window_focusable). Split screen keeps its windows this way (src/gfx/play/play_split.cpp). The window is platform.cpp's, reached
 // through native_window(); same thread as everything else in the platform layer.
+#if !defined(NXRT_UWP)   // Xbox: platform_uwp.cpp
 #include "nxrt/platform.h"
 
 #include <SDL3/SDL.h>
@@ -84,3 +85,4 @@ void set_window_focusable(bool on) {
 }
 
 }  // namespace nxrt::platform
+#endif

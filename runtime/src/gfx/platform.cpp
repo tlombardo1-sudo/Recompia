@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SDL3 platform layer (declarations in include/nxrt/platform.h): window, fullscreen, raw relative mouse, gamepad hot-plug,
 // Vulkan surface, and the translation of SDL events into nxrt::input events (include/nxrt/input.h).
+#if !defined(NXRT_UWP)   // Xbox: platform_uwp.cpp
 #include "nxrt/platform.h"
 
 #include <SDL3/SDL.h>
@@ -1291,3 +1292,4 @@ void destroy_vulkan_surface(void* vk_instance, uint64_t surface) {
 }
 
 }  // namespace nxrt::platform
+#endif
