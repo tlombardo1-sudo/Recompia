@@ -11,7 +11,7 @@ def sub(pattern, repl, at_least=1):
 
 # The desktop client rectangle: the app window is the 1080p screen.
 sub(r'if \(!GetClientRect\(surface->hwnd, &win_rect\)\)\s*return VK_ERROR_SURFACE_LOST_KHR;',
-    '\n#ifdef MESA_UWP\n   win_rect = { 0, 0, 1920, 1080 };\n#else\n   @@\n#endif\n')
+    '\n#ifdef MESA_UWP\n   (void)surface;\n   win_rect = { 0, 0, 1920, 1080 };\n#else\n   @@\n#endif\n')
 # No DirectComposition.
 sub(r'wsi->dxgi\.dcomp = dcomp_get_device\(\);\s*if \(!wsi->dxgi\.dcomp\) \{[^}]*\}',
     '\n#ifndef MESA_UWP\n      @@\n#endif\n')
