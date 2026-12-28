@@ -113,7 +113,7 @@ FetchContent_MakeAvailable(sdl3 vulkan_headers volk vma imgui zstd)
 if(NXRT_UWP_CHECK)   # SDL's headers stop on UWP with an #error; only the headers are used there
     set(_nxrt_sdl_defs "${sdl3_SOURCE_DIR}/include/SDL3/SDL_platform_defines.h")
     file(READ "${_nxrt_sdl_defs}" _nxrt_sdl_text)
-    string(REPLACE "#error \"Windows RT/UWP is no longer supported in SDL\"" "" _nxrt_sdl_text "${_nxrt_sdl_text}")
+    string(REPLACE "#error Windows RT/UWP is no longer supported in SDL" "" _nxrt_sdl_text "${_nxrt_sdl_text}")
     file(WRITE "${_nxrt_sdl_defs}" "${_nxrt_sdl_text}")
 endif()
 
