@@ -279,3 +279,12 @@ if(NXRT_BUILD_GFX AND NXRT_BUILD_GAMES)
         endif()
     endforeach()
 endif()
+
+# Xbox porting aid: compile the runtime and the graphics library against the UWP (app) API set, to list what needs replacing.
+option(NXRT_UWP_CHECK "Compile nxrt and nxrt_gfx with WINAPI_FAMILY=WINAPI_FAMILY_APP (a compile check, not a working build)" OFF)
+if(NXRT_UWP_CHECK)
+    foreach(_t nxrt nxrt_gfx)
+        target_compile_definitions(${_t} PRIVATE WINAPI_FAMILY=WINAPI_FAMILY_APP)
+        target_compile_options(${_t} PRIVATE /clang:-ferror-limit=0)
+    endforeach()
+endif()
