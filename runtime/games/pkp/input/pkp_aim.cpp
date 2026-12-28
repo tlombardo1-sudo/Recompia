@@ -269,7 +269,7 @@ bool camera_ray(const View& v, uint64_t ch, RayHit& r, int reach, bool record = 
         aim_debug::ray_begin(o, d, p, feet_row(ch), reach);
     }
     using aim_debug::Step;
-    bool near = false;
+    bool reached = false;
     int lx = 0, lz = 0, lh = -1;   // the last cell tested empty (lh -1: the cell before was not tested)
     for (int n = 0; n < 128; n++) {
         if (tx <= ty && tx <= tz) { x += sx; tx += tdx; }
@@ -277,12 +277,12 @@ bool camera_ray(const View& v, uint64_t ch, RayHit& r, int reach, bool record = 
         else { z += sz; tz += tdz; }
         const int h = std::max(std::abs(x - cx), std::abs(z - cz));
         if (h > reach) {
-            if (near) break;
+            if (reached) break;
             if (dbg) aim_debug::ray_step(x, y, z, Step::Far);
             lh = -1;
             continue;
         }
-        near = true;
+        reached = true;
         if (h > kReach && (static_cast<float>(x) * 100.f - 102350.f - px) * dx + (static_cast<float>(z) * 100.f - 102350.f - pz) * dz <= 0.f) {
             if (dbg) aim_debug::ray_step(x, y, z, Step::Behind);
             lh = -1;
