@@ -24,6 +24,8 @@ Patch-File "src\util\os_misc.c" "#if !defined(_GAMING_XBOX)`n   if(GetConsoleWin
 
 python (Join-Path $PSScriptRoot 'patch_wsi.py') (Join-Path $src 'src\vulkan\wsi\wsi_common_win32.cpp')
 if ($LASTEXITCODE) { throw 'patching the window code failed' }
+python (Join-Path $PSScriptRoot 'patch_cmd.py') (Join-Path $src 'src\microsoft\vulkan\dzn_cmd_buffer.c')
+if ($LASTEXITCODE) { throw 'patching the draw code failed' }
 
 $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
 $vcvars = Join-Path $vsRoot 'VC\Auxiliary\Build\vcvarsall.bat'

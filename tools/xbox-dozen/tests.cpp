@@ -28,7 +28,7 @@ static void line(const wchar_t* fmt, ...) {
 }
 
 static void run_tests() {
-    line(L"Recompia Xbox probe 6: the test scene, step by step");
+    line(L"Recompia Xbox probe 7: which D3D12 call breaks the draw");
     HMODULE dll = LoadPackagedLibrary(L"vulkan_dzn.dll", 0);
     if (!dll) { line(L"FAIL  load vulkan_dzn.dll, error %lu", GetLastError()); return; }
     auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(dll, "vk_icdGetInstanceProcAddr"));
@@ -36,6 +36,8 @@ static void run_tests() {
     auto presentHr = reinterpret_cast<long*>(GetProcAddress(dll, "nx_present_hr"));
     auto removedHr = reinterpret_cast<long*>(GetProcAddress(dll, "nx_removed_hr"));
     if (!gipa) { line(L"FAIL  no vk_icdGetInstanceProcAddr"); return; }
+    auto skip = reinterpret_cast<unsigned*>(GetProcAddress(dll, "nx_skip"));
+    if (!skip) { line(L"FAIL  no nx_skip in the driver"); return; }
     VkInstance inst{};
 #define VKI(name) auto name = reinterpret_cast<PFN_##name>(gipa(inst, #name))
 #define TRY(call) do { VkResult r_ = (call); line(L"%s  %hs (%d)", r_ >= 0 ? L"PASS" : L"FAIL", #call, r_); if (r_ < 0) return; } while (0)
@@ -341,6 +343,52 @@ static void run_tests() {
         vci.subresourceRange.levelCount = 1;
         TRY(vkCreateImageView(dev, &vci, nullptr, &views[i]));
     }
+    // Record only, never submit. The driver makes its D3D12 calls at draw time, so switch them on one by one there.
+    auto records = [&](unsigned mask) {
+        *skip = mask;
+        VkCommandBuffer test{};
+        if (vkAllocateCommandBuffers(dev, &cai, &test) != VK_SUCCESS) return VK_ERROR_UNKNOWN;
+        vkBeginCommandBuffer(test, &bi);
+        VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        att.imageView = views[0];
+        att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        ri.renderArea = {{0, 0}, sw.imageExtent};
+        ri.layerCount = 1;
+        ri.colorAttachmentCount = 1;
+        ri.pColorAttachments = &att;
+        vkCmdBeginRenderingKHR(test, &ri);
+        vkCmdBindPipeline(test, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        vkCmdBindDescriptorSets(test, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
+        const VkViewport viewport{0, 0, 1920, 1080, 0, 1};
+        const VkRect2D scissor{{0, 0}, sw.imageExtent};
+        vkCmdSetViewport(test, 0, 1, &viewport);
+        vkCmdSetScissor(test, 0, 1, &scissor);
+        const float pc[8]{};
+        vkCmdPushConstants(test, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
+        vkCmdDraw(test, 4, 1, 0, 0);
+        vkCmdEndRenderingKHR(test);
+        return vkEndCommandBuffer(test);
+    };
+    const wchar_t* calls[] = {L"root signature", L"topology", L"pipeline state", L"view instance mask", L"descriptor heaps/tables",
+                              L"driver constants", L"viewport/scissor", L"push constants", L"blend factor", L"draw"};
+    constexpr unsigned kAll = 0x3ff;
+    line(L"all draw calls off: %d", records(kAll));
+    for (unsigned i = 0; i < 10; ++i)
+        line(L"on up to %ls: %d", calls[i], records(kAll & ~((2u << i) - 1)));
+    unsigned use = 0;
+    if (records(0) < 0) {
+        for (unsigned i = 0; i < 10; ++i) {
+            const VkResult one = records(1u << i);
+            line(L"everything except %ls: %d", calls[i], one);
+            // only these two can be left out and still draw the right picture here
+            if (one >= 0 && (i == 3 || i == 8) && !use) use = 1u << i;
+        }
+    }
+    *skip = use;
+    line(L"drawing with skip mask 0x%X", use);
     line(L"stage 1 red (plain clear), stage 2 green (render pass clear), stage 3 the squares");
 
     for (uint32_t frame = 0;; ++frame) {

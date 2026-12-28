@@ -32,7 +32,7 @@ foreach ($a in @(@('StoreLogo',50,50), @('Square150',150,150), @('Square44',44,4
     $bmp.Save("$PWD/pkg/Assets/$($a[0]).png", [System.Drawing.Imaging.ImageFormat]::Png)
     $g.Dispose(); $bmp.Dispose()
 }
-(Get-Content "$probe\AppxManifest.xml" -Raw) -replace 'Version="1\.0\.\d+\.0"', 'Version="1.0.5.0"' | Set-Content pkg/AppxManifest.xml
+(Get-Content "$probe\AppxManifest.xml" -Raw) -replace 'Version="1\.0\.\d+\.0"', 'Version="1.0.6.0"' | Set-Content pkg/AppxManifest.xml
 
 Remove-Item out/*
 & "$sdk\makeappx.exe" pack /o /d pkg /p out/RecompiaProbe.appx
