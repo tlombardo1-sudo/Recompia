@@ -9,7 +9,7 @@ foreach ($line in (& cmd.exe /c "`"$vsRoot\VC\Auxiliary\Build\vcvarsall.bat`" x6
 }
 python (Join-Path $PSScriptRoot 'make_probe.py') "$probe\main.cpp" (Join-Path $PSScriptRoot 'tests.cpp') obj/probe3.cpp
 if ($LASTEXITCODE) { throw 'generating source failed' }
-cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE "/I$work\mesa-26.2.3\include" /Fo:obj/ /Fe:pkg/probe.exe obj/probe3.cpp `
+cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE "/I$work\mesa-26.2.3\include" "/I$PSScriptRoot\..\..\runtime\src\gfx" /Fo:obj/ /Fe:pkg/probe.exe obj/probe3.cpp `
    /link /APPCONTAINER /SUBSYSTEM:WINDOWS WindowsApp.lib d3d11.lib d3d12.lib dxgi.lib d2d1.lib dwrite.lib
 if ($LASTEXITCODE) { throw 'compile failed' }
 
@@ -32,7 +32,7 @@ foreach ($a in @(@('StoreLogo',50,50), @('Square150',150,150), @('Square44',44,4
     $bmp.Save("$PWD/pkg/Assets/$($a[0]).png", [System.Drawing.Imaging.ImageFormat]::Png)
     $g.Dispose(); $bmp.Dispose()
 }
-(Get-Content "$probe\AppxManifest.xml" -Raw) -replace 'Version="1\.0\.\d+\.0"', 'Version="1.0.3.0"' | Set-Content pkg/AppxManifest.xml
+(Get-Content "$probe\AppxManifest.xml" -Raw) -replace 'Version="1\.0\.\d+\.0"', 'Version="1.0.4.0"' | Set-Content pkg/AppxManifest.xml
 
 Remove-Item out/*
 & "$sdk\makeappx.exe" pack /o /d pkg /p out/RecompiaProbe.appx
