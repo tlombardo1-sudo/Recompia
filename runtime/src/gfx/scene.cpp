@@ -301,6 +301,12 @@ std::unique_ptr<TestScene> TestScene::create(Device& dev, VkFormat color_format,
 }
 
 TestScene::~TestScene() { delete impl_; }
+#if defined(NXRT_UWP)
+SceneControl& scene_control() {
+    static SceneControl c;
+    return c;
+}
+#endif
 
 uint64_t TestScene::tiled_bytes() const { return impl_->tiled; }
 bool TestScene::tiling_round_trip_ok() const { return impl_->round_trip; }
@@ -309,6 +315,10 @@ void TestScene::record(const FrameInfo& f) {
     Impl& s = *impl_;
     VkClearValue clear;
     clear.color = {{0.05f, 0.08f, 0.14f, 1.0f}};
+#if defined(NXRT_UWP)
+    const SceneControl& ctl = scene_control();
+    clear.color = {{ctl.clear[0], ctl.clear[1], ctl.clear[2], 1.0f}};
+#endif
     VkRenderingAttachmentInfo att = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     att.imageView = f.view;
     att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -338,6 +348,11 @@ void TestScene::record(const FrameInfo& f) {
     pc.angle = t * 0.02f;
     pc.aspect = aspect;
     pc.lod = 0.0f;
+#if defined(NXRT_UWP)
+    pc.center[0] = ctl.x;
+    pc.center[1] = ctl.y;
+    pc.half_size[0] = pc.half_size[1] = ctl.size;
+#endif
     vkCmdPushConstants(f.cmd, s.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
     vkCmdDraw(f.cmd, 4, 1, 0, 0);
     // small quad in the top right corner at level 2: shows the mip chain came through the tiling library intact

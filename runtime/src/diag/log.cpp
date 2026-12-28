@@ -20,7 +20,11 @@ namespace {
 
 constexpr size_t kMaxMessage = 2000;     // longer messages are cut to this many bytes and get "..."
 constexpr size_t kFormatBuffer = 4096;   // vsnprintf target; anything longer is cut anyway
+#if defined(NXRT_UWP)
+constexpr unsigned kFlushEvery = 1;      // Xbox: the app is closed from outside and the file read over the network
+#else
 constexpr unsigned kFlushEvery = 100;    // lines between flushes for Info and below
+#endif
 constexpr char kLevelLetters[] = "EWIDT";
 constexpr int kLevelCount = 5;
 

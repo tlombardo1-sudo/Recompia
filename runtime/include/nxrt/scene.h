@@ -15,6 +15,16 @@ namespace nxrt::gfx {
 
 class Overlay;
 
+#if defined(NXRT_UWP)
+// Xbox test app: what the controller and the memory test change in the scene.
+struct SceneControl {
+    float x = 0, y = 0;              // the big square's centre (NDC)
+    float size = 0.55f;              // its half size
+    float clear[3] = {0.05f, 0.08f, 0.14f};
+};
+SceneControl& scene_control();
+#endif
+
 class TestScene {
 public:
     static std::unique_ptr<TestScene> create(Device& dev, VkFormat color_format, std::string* error = nullptr);
