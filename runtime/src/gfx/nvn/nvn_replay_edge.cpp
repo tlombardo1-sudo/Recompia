@@ -114,8 +114,8 @@ void edge_guard_after_pass() {
     const uint32_t W = P.extent.width, H = P.extent.height;
     const uint32_t vw = static_cast<uint32_t>(std::ceil(e.w - 0.01f)), vh = static_cast<uint32_t>(std::ceil(e.h - 0.01f));
     if (vw < 2 || vh < 2 || vw >= W || vh >= H) return;
-    const auto near = [&](float x, float y) { return std::fabs(e.w - x * static_cast<float>(W)) <= 2.5f && std::fabs(e.h - y * static_cast<float>(H)) <= 2.5f; };
-    if (!near(fx, fy) && !near(prev_x, prev_y)) return;
+    const auto close_to = [&](float x, float y) { return std::fabs(e.w - x * static_cast<float>(W)) <= 2.5f && std::fabs(e.h - y * static_cast<float>(H)) <= 2.5f; };
+    if (!close_to(fx, fy) && !close_to(prev_x, prev_y)) return;
     static bool told = false;
     if (!told) {
         told = true;

@@ -9,11 +9,6 @@
 #include <string>
 #include <cstring>
 
-// windows.h's leftovers, which clash with ordinary names in the runtime.
-#undef near
-#undef far
-#undef small
-
 // Exported by WindowsApp.lib and tested on Series X (write watching); only the declarations are hidden.
 extern "C" __declspec(dllimport) PVOID WINAPI AddVectoredExceptionHandler(ULONG first, PVECTORED_EXCEPTION_HANDLER handler);
 extern "C" __declspec(dllimport) ULONG WINAPI RemoveVectoredExceptionHandler(PVOID handle);

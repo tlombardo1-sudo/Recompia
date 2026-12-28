@@ -352,10 +352,10 @@ bool uniform_snapshot_on() {
                     bar = std::max<uint64_t>(bar, mp.memoryHeaps[h].size);
             }
         }
-        const bool small = vram < kSnapshotMaxVram;
+        const bool low_vram = vram < kSnapshotMaxVram;
         const bool no_rebar = bar <= perf::kBarWindowMaxBytes;
         // bar == 0: no device-local host-visible memory at all, so no video memory ring either; nothing to gain on a large card
-        const bool r = v == "on" || v == "1" || v == "true" || (v == "auto" && discrete && (small || (bar != 0 && no_rebar)));
+        const bool r = v == "on" || v == "1" || v == "true" || (v == "auto" && discrete && (low_vram || (bar != 0 && no_rebar)));
         NXLOG_I(kTag, "uniform snapshots: %s ([nvn] uniform_snapshot = %s, %s GPU, %llu MiB of video memory, %llu MiB of it host-visible: "
                 "resizable BAR %s)", r ? "on" : "off", v.c_str(), discrete ? "discrete" : "not a discrete", static_cast<unsigned long long>(vram >> 20),
                 static_cast<unsigned long long>(bar >> 20), no_rebar ? "off" : "on");
