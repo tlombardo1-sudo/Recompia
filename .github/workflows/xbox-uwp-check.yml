@@ -3,7 +3,7 @@ name: Xbox UWP API check
 on:
   push:
     branches: [xbox-probe]
-    paths: ['runtime/CMakeLists.txt', 'tools/xbox-dozen/uwp_report.py', '.github/workflows/xbox-uwp-check.yml']
+    paths: ['runtime/CMakeLists.txt', 'runtime/src/os/os_uwp_compat.h', 'tools/xbox-dozen/uwp_report.py', '.github/workflows/xbox-uwp-check.yml']
   workflow_dispatch:
 
 permissions:
