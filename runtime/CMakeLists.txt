@@ -286,7 +286,7 @@ endif()
 # Xbox porting aid: compile the runtime and the graphics library against the UWP (app) API set, to list what needs replacing.
 option(NXRT_UWP_CHECK "Compile nxrt and nxrt_gfx with WINAPI_FAMILY=WINAPI_FAMILY_APP (a compile check, not a working build)" OFF)
 if(NXRT_UWP_CHECK)
-    foreach(_t nxrt nxrt_gfx)
+    foreach(_t nxrt nxrt_gfx nxrt_xbox_demo)
         target_compile_definitions(${_t} PRIVATE WINAPI_FAMILY=WINAPI_FAMILY_APP NXRT_UWP=1)
         target_compile_options(${_t} PRIVATE /clang:-ferror-limit=0)
         target_compile_options(${_t} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/FI${CMAKE_CURRENT_SOURCE_DIR}/src/os/os_uwp_compat.h>")

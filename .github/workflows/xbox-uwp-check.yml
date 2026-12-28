@@ -1,9 +1,9 @@
-name: Xbox UWP API check
+name: Xbox app build
 
 on:
   push:
     branches: [xbox-probe]
-    paths: ['runtime/CMakeLists.txt', 'runtime/src/os/os_uwp_compat.h', 'tools/xbox-dozen/uwp_report.py', '.github/workflows/xbox-uwp-check.yml']
+    paths: ['runtime/**', 'tools/xbox-dozen/uwp_report.py', '.github/workflows/xbox-uwp-check.yml']
   workflow_dispatch:
 
 permissions:
@@ -40,7 +40,7 @@ jobs:
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VS=%%i"
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cmake -S runtime -B build/rt -G Ninja -DCMAKE_BUILD_TYPE=Release -DNXRT_UWP_CHECK=ON -DCMAKE_C_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe" -DCMAKE_CXX_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe" || exit /b 1
-          cmake --build build/rt --target nxrt nxrt_gfx -- -k 0 > uwp.log 2>&1
+          cmake -S runtime -B build/rt -G Ninja -DCMAKE_BUILD_TYPE=Release -DNXRT_UWP_CHECK=ON -DCMAKE_C_STANDARD_LIBRARIES=WindowsApp.lib -DCMAKE_CXX_STANDARD_LIBRARIES=WindowsApp.lib -DCMAKE_C_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe" -DCMAKE_CXX_COMPILER="C:/Program Files/LLVM/bin/clang-cl.exe" || exit /b 1
+          cmake --build build/rt --target nxrt_xbox_demo -- -k 0 > uwp.log 2>&1
           type uwp.log
           python tools/xbox-dozen/uwp_report.py uwp.log
