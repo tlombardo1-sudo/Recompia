@@ -28,11 +28,13 @@ static void line(const wchar_t* fmt, ...) {
 }
 
 static void run_tests() {
-    line(L"Recompia Xbox probe 5: the test scene");
+    line(L"Recompia Xbox probe 6: the test scene, step by step");
     HMODULE dll = LoadPackagedLibrary(L"vulkan_dzn.dll", 0);
     if (!dll) { line(L"FAIL  load vulkan_dzn.dll, error %lu", GetLastError()); return; }
     auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(dll, "vk_icdGetInstanceProcAddr"));
     auto hr = reinterpret_cast<long*>(GetProcAddress(dll, "nx_swapchain_hr"));
+    auto presentHr = reinterpret_cast<long*>(GetProcAddress(dll, "nx_present_hr"));
+    auto removedHr = reinterpret_cast<long*>(GetProcAddress(dll, "nx_removed_hr"));
     if (!gipa) { line(L"FAIL  no vk_icdGetInstanceProcAddr"); return; }
     VkInstance inst{};
 #define VKI(name) auto name = reinterpret_cast<PFN_##name>(gipa(inst, #name))
@@ -93,7 +95,7 @@ static void run_tests() {
     VKI(vkUpdateDescriptorSets); VKI(vkCreatePipelineLayout); VKI(vkCreateShaderModule); VKI(vkCreateGraphicsPipelines);
     VKI(vkCmdPipelineBarrier2KHR); VKI(vkCmdCopyBufferToImage); VKI(vkCmdBeginRenderingKHR); VKI(vkCmdEndRenderingKHR);
     VKI(vkCmdBindPipeline); VKI(vkCmdBindDescriptorSets); VKI(vkCmdSetViewport); VKI(vkCmdSetScissor);
-    VKI(vkCmdPushConstants); VKI(vkCmdDraw);
+    VKI(vkCmdPushConstants); VKI(vkCmdDraw); VKI(vkCmdClearColorImage);
     VkQueue queue{};
     vkGetDeviceQueue(dev, 0, 0, &queue);
 
@@ -339,7 +341,7 @@ static void run_tests() {
         vci.subresourceRange.levelCount = 1;
         TRY(vkCreateImageView(dev, &vci, nullptr, &views[i]));
     }
-    line(L"drawing: a spinning textured square and a small one at the top right");
+    line(L"stage 1 red (plain clear), stage 2 green (render pass clear), stage 3 the squares");
 
     for (uint32_t frame = 0;; ++frame) {
         window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
@@ -348,20 +350,32 @@ static void run_tests() {
         if (r < 0) { line(L"FAIL  acquire (%d) at frame %u", r, frame); break; }
         vkWaitForFences(dev, 1, &fence, VK_TRUE, UINT64_MAX);
         vkResetFences(dev, 1, &fence);
+        // 3 seconds each of stages 1 and 2, then stage 3 for good
+        const uint32_t stage = frame < 180 ? 1 : frame < 360 ? 2 : 3;
+        const bool first = frame == 0 || frame == 180 || frame == 360;
+        if (first) line(L"stage %u starts", stage);
         vkBeginCommandBuffer(cb, &bi);
+        if (stage == 1) {
+            barrier(images[index], 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            const VkClearColorValue red{{0.8f, 0.f, 0.f, 1.f}};
+            const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(cb, images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &red, 1, &range);
+            barrier(images[index], 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        } else {
         barrier(images[index], 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         att.imageView = views[index];
         att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         att.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        att.clearValue.color = {{0.05f, 0.08f, 0.14f, 1.0f}};
+        att.clearValue.color = {{0.05f, stage == 2 ? 0.6f : 0.08f, 0.14f, 1.0f}};
         VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
         ri.renderArea = {{0, 0}, sw.imageExtent};
         ri.layerCount = 1;
         ri.colorAttachmentCount = 1;
         ri.pColorAttachments = &att;
         vkCmdBeginRenderingKHR(cb, &ri);
+        if (stage == 3) {
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
         const VkViewport viewport{0, 0, 1920, 1080, 0, 1};
@@ -382,21 +396,31 @@ static void run_tests() {
         pc.lod = 2.f;
         vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
         vkCmdDraw(cb, 4, 1, 0, 0);
+        }
         vkCmdEndRenderingKHR(cb);
         barrier(images[index], 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-        vkEndCommandBuffer(cb);
+        }
+        const VkResult ended = vkEndCommandBuffer(cb);
+        if (ended < 0) { line(L"FAIL  end commands (%d) at frame %u", ended, frame); break; }
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.commandBufferCount = 1;
         si.pCommandBuffers = &cb;
         r = vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE);
         if (r < 0) { line(L"FAIL  submit (%d) at frame %u", r, frame); break; }
-        vkQueueWaitIdle(queue);
+        const VkResult idle = vkQueueWaitIdle(queue);
+        if (idle < 0) { line(L"FAIL  GPU wait (%d) at frame %u", idle, frame); break; }
+        if (first) line(L"stage %u: GPU finished the frame", stage);
         VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
         pi.swapchainCount = 1;
         pi.pSwapchains = &chain;
         pi.pImageIndices = &index;
         r = vkQueuePresentKHR(queue, &pi);
-        if (r < 0) { line(L"FAIL  present (%d) at frame %u", r, frame); break; }
+        if (r < 0) {
+            line(L"FAIL  present (%d) at frame %u, Present 0x%08lX, device removed 0x%08lX", r, frame,
+                 static_cast<unsigned long>(presentHr ? *presentHr : 0), static_cast<unsigned long>(removedHr ? *removedHr : 0));
+            break;
+        }
+        if (first) line(L"stage %u: on screen", stage);
     }
     // the window now belongs to the Vulkan swapchain, so no text screen can follow: leave the trail in report.txt and stay up
     for (;;) window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessOneAndAllPending);

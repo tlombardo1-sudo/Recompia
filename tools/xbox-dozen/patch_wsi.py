@@ -33,6 +33,24 @@ sub(r'IDXGISwapChain1 \*swapchain1;\s*if \(FAILED\(factory->CreateSwapChainForCo
    }
 #endif
    @@''')
+# Record what Present really returned, and whether the D3D12 device was lost.
+sub(r'HRESULT hres = chain->dxgi->Present1\([^;]*\);', '''@@
+#ifdef MESA_UWP
+   nx_present_hr = (long)hres;
+   {
+      ID3D12Device *d = NULL;
+      if (SUCCEEDED(chain->dxgi->GetDevice(IID_PPV_ARGS(&d)))) {
+         nx_removed_hr = (long)d->GetDeviceRemovedReason();
+         d->Release();
+      }
+   }
+#endif''')
+sub(r'static VkResult\s+wsi_win32_queue_present_dxgi\(', '''#ifdef MESA_UWP
+extern "C" __declspec(dllexport) long nx_present_hr = 0;
+extern "C" __declspec(dllexport) long nx_removed_hr = 0;
+#endif
+
+@@''')
 sub(r'static VkResult\s+wsi_win32_surface_create_swapchain_dxgi\(',
     '#ifdef MESA_UWP\nextern "C" __declspec(dllexport) long nx_swapchain_hr = 0;\n#endif\n\n@@')
 open(path, 'w', encoding='utf-8').write(s)
