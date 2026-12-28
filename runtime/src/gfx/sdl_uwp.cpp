@@ -37,4 +37,6 @@ SDL_Joystick* SDL_OpenJoystick(SDL_JoystickID) { return nullptr; }
 bool SDL_SetJoystickVirtualButton(SDL_Joystick*, int, bool) { return false; }
 bool SDL_SendJoystickVirtualSensorData(SDL_Joystick*, SDL_SensorType, Uint64, const float*, int) { return false; }
 void SDL_UpdateJoysticks() {}
+void SDL_CloseJoystick(SDL_Joystick*) {}
+bool SDL_SetJoystickVirtualAxis(SDL_Joystick*, int, Sint16) { return false; }
 #endif
