@@ -60,3 +60,14 @@ jobs:
           name: xbox-renderer
           path: out/*
           if-no-files-found: error
+      # After the upload, so that the test app is still produced while the game code has errors.
+      - name: Compile the game code for UWP
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VS=%%i"
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake --build build/rt --target nxrt_game_pkp -- -k 0 > game.log 2>&1
+          set RESULT=%ERRORLEVEL%
+          type game.log
+          python tools/xbox-dozen/uwp_report.py game.log
+          exit /b %RESULT%
