@@ -888,7 +888,7 @@ void dispatch_fiber(::Ctx* c) {
     for (int i = 0; i < 8; ++i) std::memcpy(reinterpret_cast<uint8_t*>(f) + 0x70 + i * 16, &c->v[8 + i], 16);
     *reinterpret_cast<uint64_t*>(static_cast<uintptr_t>(save)) = s;
 
-    void* self = IsThreadAFiber() ? GetCurrentFiber() : ConvertThreadToFiber(nullptr);
+    void* self = IsThreadAFiber() ? GetCurrentFiber() : ConvertThreadToFiberEx(nullptr, 0);
     const uint64_t t = *reinterpret_cast<uint64_t*>(static_cast<uintptr_t>(load));
     const uint64_t* g = reinterpret_cast<const uint64_t*>(static_cast<uintptr_t>(t));
     const bool fresh = g[0] != 0;   // a new fiber: InitializeImpl put its FiberType in the x0 slot (a suspended frame has 0 there)

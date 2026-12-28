@@ -262,7 +262,7 @@ bool link_sysfs(const perf::GpuFacts& g, Link* l) {
     return true;
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(NXRT_UWP)
 // The device tree's PCI properties of the display adapter at the GPU's bus / device / function (DEVPKEY_Device_BusNumber, _Address) and
 // its link (DEVPKEY_PciDevice_CurrentLinkSpeed / Width, MaxLinkSpeed / Width: speed 1..6 = generation, width = lanes). Defined here, as in
 // devpkey.h / pciprop.h, so no INITGUID translation unit is needed.
@@ -371,7 +371,9 @@ std::string perf_pcie_link(const perf::GpuFacts& g) {
     Link l;
     bool ok = false;
 #if defined(_WIN32)
+#if !defined(NXRT_UWP)
     ok = host_is_linux() ? link_sysfs(g, &l) : link_devtree(g, &l);
+#endif
 #else
     ok = host_is_linux() && link_sysfs(g, &l);
 #endif

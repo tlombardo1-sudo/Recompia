@@ -343,6 +343,10 @@ bool is_fourcc_guid(const GUID& g) {
 constexpr uint32_t fourcc_of(char a, char b, char c, char d) { return uint32_t(uint8_t(a)) | (uint32_t(uint8_t(b)) << 8) | (uint32_t(uint8_t(c)) << 16) | (uint32_t(uint8_t(d)) << 24); }
 
 bool ext_open(Ext* e, unsigned char* data, size_t size) {
+#if defined(NXRT_UWP)
+    (void)e; (void)data; (void)size;
+    return false;   // TODO Xbox: these movie containers need a WinRT stream
+#else
     if (!mf_ready()) return false;
     ComPtr<IStream> st;
     st.Attach(SHCreateMemStream(data, static_cast<UINT>(size)));   // copies the bytes
@@ -447,6 +451,7 @@ bool ext_open(Ext* e, unsigned char* data, size_t size) {
     }
     NXLOG_I("movie", "opened %zu bytes, %.3f s, %zu tracks:%s", size, e->duration_us / 1e6, e->tr.size(), desc.c_str());
     return true;
+#endif
 }
 
 // Sets the work's output type to NV12 / PCM16 (decoded samples) and reads back the real geometry.

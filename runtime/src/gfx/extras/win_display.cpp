@@ -7,6 +7,7 @@
 //      luminance values and colour space through IDXGIOutput6::GetDesc1.
 // hdr_enabled needs both the CCD advanced-colour flags and the HDR10 colour space: DXGI cannot tell HDR from auto-colour SDR by itself,
 // and the CCD flags alone also cover the SDR wide-colour case.
+#if !defined(NXRT_UWP)   // Xbox: os/os_uwp_stubs.cpp
 #include <windows.h>
 #include <wingdi.h>
 #include <dxgi1_6.h>
@@ -202,3 +203,4 @@ bool query_display_hdr(void* hwnd, DisplayHdrInfo* out) {
 }
 
 }  // namespace nxrt::extras
+#endif

@@ -148,3 +148,9 @@ inline UINT WINAPI timeEndPeriod(UINT) { return 0; }
 #define AVRT_PRIORITY_HIGH 1
 #endif
 inline HANDLE WINAPI AvSetMmThreadCharacteristicsW(LPCWSTR, LPDWORD) { return nullptr; }
+
+// No thread snapshots: the per-thread reports come out empty. Priorities are left to the system.
+inline HANDLE WINAPI CreateToolhelp32Snapshot(DWORD, DWORD) { return INVALID_HANDLE_VALUE; }
+inline BOOL WINAPI Thread32First(HANDLE, THREADENTRY32*) { return FALSE; }
+inline BOOL WINAPI Thread32Next(HANDLE, THREADENTRY32*) { return FALSE; }
+inline BOOL WINAPI AvSetMmThreadPriority(HANDLE, int) { return FALSE; }

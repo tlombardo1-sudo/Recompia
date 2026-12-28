@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Lists the active render endpoints (IMMDeviceEnumerator) for [audio] device and for the start-up log of the XAudio2 sink.
+#if !defined(NXRT_UWP)   // Xbox: os/os_uwp_stubs.cpp
 #include <windows.h>
 #include <objbase.h>
 #include <mmdeviceapi.h>
@@ -87,3 +88,4 @@ std::vector<OutputDevice> list_output_devices() {
 }
 
 }  // namespace nxrt::audio
+#endif
