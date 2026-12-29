@@ -217,6 +217,53 @@ uint64_t find_free_alias(uint64_t from, uint64_t size) {
     }
 }
 
+#if defined(NXRT_UWP)
+// Xbox: the graphics driver starts before the game's modules load and can take the fixed addresses they need. init() holds
+// them (address space only, nothing committed); each hold is dropped just before its real mapping is made.
+struct Hold { uint64_t base, size; const char* what; bool held; };
+Hold g_holds[] = {
+    {kMainBase, 0x4000000ull, "main", false},
+    {kAliasBase, kAliasSize, "heap aliases", false},
+    {kSdkBase, 0x4000000ull, "sdk", false},
+    {kSdkBase + 0x100000000ull, 0x4000000ull, "subsdk0", false},
+    {kSdkBase + 0x200000000ull, 0x4000000ull, "rtld", false},
+    {kHeapBase, kHeapMax, "heap", false},
+};
+std::mutex g_holds_mu;
+
+// What the host says is already there: the first region of [base, base+size) that is not free.
+void log_taken(uint64_t base, uint64_t size, const char* what) {
+    MEMORY_BASIC_INFORMATION m{};
+    for (uint64_t at = base; at < base + size; at = reinterpret_cast<uint64_t>(m.BaseAddress) + m.RegionSize) {
+        if (VirtualQuery(reinterpret_cast<void*>(at), &m, sizeof m) != sizeof m || !m.RegionSize) return;
+        if (m.State == MEM_FREE) continue;
+        NXLOG_W(kTag, "%s at %llx: taken by %p (allocation %p), %llu KiB, state 0x%lx, type 0x%lx", what,
+                static_cast<unsigned long long>(base), m.BaseAddress, m.AllocationBase,
+                static_cast<unsigned long long>(m.RegionSize >> 10), static_cast<unsigned long>(m.State),
+                static_cast<unsigned long>(m.Type));
+        return;
+    }
+}
+
+void hold_addresses() {
+    std::lock_guard lk(g_holds_mu);
+    for (Hold& h : g_holds) {
+        if (h.held) continue;
+        h.held = VirtualAlloc(reinterpret_cast<void*>(h.base), static_cast<SIZE_T>(h.size), MEM_RESERVE, PAGE_NOACCESS) != nullptr;
+        if (!h.held) log_taken(h.base, h.size, h.what);
+    }
+}
+
+void drop_holds(uint64_t addr, uint64_t size) {
+    std::lock_guard lk(g_holds_mu);
+    for (Hold& h : g_holds)
+        if (h.held && addr < h.base + h.size && h.base < addr + size) {
+            VirtualFree(reinterpret_cast<void*>(h.base), 0, MEM_RELEASE);
+            h.held = false;
+        }
+}
+#endif
+
 }  // namespace
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -274,6 +321,9 @@ bool init(const Config& cfg) {
         std::lock_guard kl(g_kernel_mu);
         g_kernel_next = kKernelBase;
     }
+#if defined(NXRT_UWP)
+    if (cfg.reserve_regions) hold_addresses();
+#endif
     g_inited.store(true);
     NXLOG_I(kTag, "init: stack %llx (+%llx), kernel %llx (+%llx), default heap %llu MiB, regions %s",
             static_cast<unsigned long long>(kStackBase), static_cast<unsigned long long>(kStackSize),
@@ -284,6 +334,9 @@ bool init(const Config& cfg) {
 
 void shutdown() {
     std::lock_guard lk(g_state_mu);
+#if defined(NXRT_UWP)
+    drop_holds(0, kLayoutEnd);
+#endif
     {
         std::lock_guard hl(g_heap_mu);
         for (auto& [view, rec] : g_aliases) {
@@ -350,9 +403,15 @@ bool reserve_fixed(uint64_t addr, uint64_t size, const char* tag) {
     }
     size = align_up(size, kPage);
     std::lock_guard lk(g_fixed_mu);
+#if defined(NXRT_UWP)
+    drop_holds(addr, size);
+#endif
     void* p = VirtualAlloc(reinterpret_cast<void*>(addr), static_cast<SIZE_T>(size), MEM_RESERVE, PAGE_NOACCESS);
     if (!p) {
         DWORD e = GetLastError();
+#if defined(NXRT_UWP)
+        log_taken(addr, size, tag ? tag : "");
+#endif
         NXLOG_E(kTag, "reserve %llx (+%llx) %s: VirtualAlloc failed, error %lu",
                 static_cast<unsigned long long>(addr), static_cast<unsigned long long>(size), tag ? tag : "",
                 static_cast<unsigned long>(e));
@@ -547,6 +606,9 @@ bool heap_create(uint64_t reserve_bytes) {
         return false;
     }
     const uint64_t size = align_up(want, kAllocGranularity);
+#if defined(NXRT_UWP)
+    drop_holds(kHeapBase, kHeapMax);
+#endif
     if (size > kHeapMax) {
         NXLOG_E(kTag, "heap_create: %llu bytes exceed the heap region limit of %llu bytes",
                 static_cast<unsigned long long>(size), static_cast<unsigned long long>(kHeapMax));
@@ -777,6 +839,10 @@ uint64_t heap_alias(uint64_t offset, uint64_t size, uint64_t at, Prot p) {
     const DWORD access = (p == Prot::R) ? FILE_MAP_READ : FILE_MAP_ALL_ACCESS;
     const DWORD off_hi = static_cast<DWORD>(offset >> 32);
     const DWORD off_lo = static_cast<DWORD>(offset & 0xFFFFFFFFu);
+#if defined(NXRT_UWP)
+    drop_holds(kAliasBase, kAliasSize);
+    if (at != 0) drop_holds(at, size);
+#endif
 
     ww::ban_section(offset, size);   // before the view exists: writes through it would not fault in the primary view
     if (!lazy::materialize_pages(offset / kPage, (offset + size) / kPage)) return 0;   // a fault in an alias view is never ours to fix
