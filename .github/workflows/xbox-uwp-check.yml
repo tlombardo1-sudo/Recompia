@@ -3,7 +3,7 @@ name: Xbox app build
 on:
   push:
     branches: [xbox-probe]
-    paths: ['runtime/**', 'tools/xbox-dozen/package_renderer.ps1', 'tools/xbox-dozen/uwp_report.py', '.github/workflows/xbox-uwp-check.yml']
+    paths: ['runtime/**', 'game-build/src/**', 'tools/xbox-dozen/package_renderer.ps1', 'tools/xbox-dozen/uwp_report.py', '.github/workflows/xbox-uwp-check.yml']
   workflow_dispatch:
 
 permissions:
@@ -71,12 +71,14 @@ jobs:
           type game.log
           python tools/xbox-dozen/uwp_report.py game.log
           exit /b %RESULT%
-      - name: Link the game code (lists what the lifted code must supply)
+      - name: Build the game startup without lifted code
         if: success()
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VS=%%i"
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           cmake --build build/rt --target nxrt_xbox_pkp_link -- -k 0 > link.log 2>&1
+          set RESULT=%ERRORLEVEL%
           type link.log
           python tools/xbox-dozen/uwp_report.py link.log
+          exit /b %RESULT%
