@@ -42,8 +42,9 @@ if (-not $StandIn) {
         Run python @('-m', 'venv', 'tools/.venv')
         Run tools/.venv/Scripts/python.exe @('-m', 'pip', 'install', '-r', 'recomp/requirements.txt')
     }
-    # Not the project's own toolchain file: it links the C runtime statically, the Xbox app links it as DLLs.
-    Run cmake (@('-S', 'recomp/games/pkp', '-B', 'work/build/pkp', "-DPKP_EXEFS=$($Exefs -replace '\\','/')") + $common)
+    # The lifted libraries must use the same static C runtime (/MT) as the runtime and app, or the link fails.
+    Run cmake (@('-S', 'recomp/games/pkp', '-B', 'work/build/pkp', "-DPKP_EXEFS=$($Exefs -replace '\\','/')",
+                 '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded') + $common)
     Run cmake @('--build', 'work/build/pkp', '--target', 'pkp_modules', '-j', "$Jobs")
     $gameArgs = @('-DPKP_XBOX_STANDIN=OFF', "-DPKP_XBOX_LIB_DIR=$($root -replace '\\','/')/work/build/pkp")
 }
