@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Xbox Dev Mode: the graphics shell's test scene (apps/gfx_demo.cpp) as a UWP app, on Mesa's vulkan_dzn.dll.
-// First the memory layout the game needs, then the scene. Background: green = memory test passed, red = it failed.
+// First the memory layout the game needs, then the scene. Background: green = memory and USB tests passed, yellow = USB failed, red = memory failed.
 // Left stick moves the square, right trigger grows it, A shows purple while held.
 // Steps are written to LocalState\xbox.txt (and nxrt.log).
 #if defined(NXRT_UWP)
@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 #include "nxrt/config.h"
@@ -24,6 +25,7 @@ using namespace winrt::Windows::ApplicationModel::Core;
 using namespace winrt::Windows::UI::Core;
 
 static std::wstring g_notes;
+static bool g_usb_ok = false;
 
 // Opened and closed per line: whatever was reached is on disk even if the next step crashes.
 static void note(const std::string& s) {
@@ -66,11 +68,58 @@ static bool memory_test() {
 }
 
 // Called once a frame, after the window's events have been pumped.
+// Can the game use the USB drive? It reads its files there and writes saves and caches beside them. For each drive: list it,
+// read from one file (nothing of it is logged), then make <drive>:\recompia and write, read back and delete a file in it,
+// with the same C file calls the runtime uses.
+static bool usb_test() {
+    note("USB test starts");
+    bool good = false;
+    for (char letter = 'D'; letter <= 'K'; ++letter) {
+        const std::string root = std::string(1, letter) + ":\\";
+        WIN32_FIND_DATAA fd{};
+        HANDLE find = FindFirstFileExA((root + "*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+        if (find == INVALID_HANDLE_VALUE) continue;
+        note("drive " + root);
+        std::string file;
+        do {
+            if (!(fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) &&
+                fd.nFileSizeLow && !std::strstr(fd.cFileName, "key")) { file = fd.cFileName; break; }
+        } while (FindNextFileA(find, &fd));
+        FindClose(find);
+        bool read_ok = true;
+        if (!file.empty()) {
+            FILE* f = nullptr;
+            char byte = 0;
+            read_ok = !fopen_s(&f, (root + file).c_str(), "rb") && f && std::fread(&byte, 1, 1, f) == 1;
+            if (f) std::fclose(f);
+            step("  read an existing file", read_ok);
+        }
+        const std::string dir = root + "recompia";
+        const bool made = CreateDirectoryA(dir.c_str(), nullptr) || GetLastError() == ERROR_ALREADY_EXISTS;
+        if (!step("  folder recompia", made)) { note("  error " + std::to_string(GetLastError())); continue; }
+        const std::string path = dir + "\\write_test.tmp";
+        FILE* f = nullptr;
+        bool wrote = !fopen_s(&f, path.c_str(), "wb") && f && std::fwrite("recompia", 1, 8, f) == 8;
+        if (f) wrote = !std::fclose(f) && wrote;
+        step("  write a file", wrote);
+        char back[8]{};
+        f = nullptr;
+        const bool reread = wrote && !fopen_s(&f, path.c_str(), "rb") && f && std::fread(back, 1, 8, f) == 8 && !std::memcmp(back, "recompia", 8);
+        if (f) std::fclose(f);
+        step("  read it back", reread);
+        if (wrote) step("  delete it", DeleteFileA(path.c_str()) != 0);
+        good = good || (read_ok && reread);
+    }
+    step("a USB drive the game can use", good);
+    return good;
+}
+
 static void controls(bool memory_ok) {
     auto& c = nxrt::gfx::scene_control();
     c.clear[0] = memory_ok ? 0.02f : 0.35f;
     c.clear[1] = memory_ok ? 0.22f : 0.02f;
     c.clear[2] = 0.05f;
+    if (memory_ok && !g_usb_ok) { c.clear[0] = 0.35f; c.clear[1] = 0.25f; c.clear[2] = 0.0f; }   // yellow: no usable USB drive
     nxrt::platform::GamepadRaw pad;
     for (uint32_t id = 1; id <= 16; ++id) {
         if (!nxrt::platform::gamepad_poll(id, &pad)) continue;
@@ -103,6 +152,7 @@ struct View : winrt::implements<View, IFrameworkViewSource, IFrameworkView> {
         g_notes = dir + L"\\xbox.txt";
         _wremove(g_notes.c_str());
         const bool memory_ok = memory_test();
+        g_usb_ok = usb_test();
         nxrt::config_set("gfx", "vulkan_icd", "vulkan_dzn.dll");
         nxrt::nvn::install();
         nxrt::gfx::SceneRunDesc d;
