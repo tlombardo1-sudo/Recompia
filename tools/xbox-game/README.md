@@ -16,6 +16,13 @@ Experimental: the game has never been run this way.
 2. From GitHub's Actions tab, download `xbox-dozen` and unzip it to get `RecompiaProbe.appx`.
 3. Have your own decrypted dump of game update 3.0.0 as folders (`exefs` and `romfs`).
 
+## If your dump is a .nup
+
+    python -m pip install zstandard
+    python tools\xbox-game\unpack_nup.py C:\dump\game.nup C:\dump\game
+
+It writes `exefs` and `romfs` under `C:\dump\game` and checks the game version.
+
 ## Build
 
 In PowerShell, in the `Recompia` folder:
