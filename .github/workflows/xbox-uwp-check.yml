@@ -3,7 +3,7 @@ name: Xbox app build
 on:
   push:
     branches: [xbox-probe]
-    paths: ['runtime/**', 'game-build/src/**', 'tools/xbox-dozen/package_renderer.ps1', 'tools/xbox-dozen/uwp_report.py', '.github/workflows/xbox-uwp-check.yml']
+    paths: ['runtime/**', 'tools/xbox-game/**', 'game-build/src/**', 'tools/xbox-dozen/package_renderer.ps1', 'tools/xbox-dozen/uwp_report.py', '.github/workflows/xbox-uwp-check.yml']
   workflow_dispatch:
 
 permissions:
@@ -82,3 +82,8 @@ jobs:
           type link.log
           python tools/xbox-dozen/uwp_report.py link.log
           exit /b %RESULT%
+      # The PC script, end to end except for lifting a dump (there is none here). Its package is not uploaded.
+      - name: Try the PC build script with stand-ins
+        if: success()
+        shell: pwsh
+        run: ./tools/xbox-game/build_xbox_game.ps1 -StandIn -BuildDir build/rt -DozenAppx dozen/RecompiaProbe.appx
