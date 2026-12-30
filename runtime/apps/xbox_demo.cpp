@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Xbox Dev Mode: the graphics shell's test scene (apps/gfx_demo.cpp) as a UWP app, on Mesa's vulkan_dzn.dll.
-// First the memory layout the game needs, then the scene. Background: green = memory and USB tests passed, yellow = USB failed, red = memory failed.
+// First the memory layout the game needs, then the scene. Background: green = settings written to the game on the USB, yellow = not written, red = memory failed.
 // Left stick moves the square, right trigger grows it, A shows purple while held.
 // Steps are written to LocalState\xbox.txt (and nxrt.log).
 #if defined(NXRT_UWP)
@@ -71,6 +71,39 @@ static bool memory_test() {
 // Can the game use the USB drive? It reads its files there and writes saves and caches beside them. For each drive: list it,
 // read from one file (nothing of it is logged), then make <drive>:\recompia and write, read back and delete a file in it,
 // with the same C file calls the runtime uses.
+// Settings for the game on Xbox, written to pkp.ini in its folder on the USB (there is no other way in without a PC).
+// The game gets memory only as it first touches it, and is told the sizes the Android build uses on 12 GB phones.
+// Other settings already in the file are kept.
+static bool write_game_settings(const std::string& dir) {
+    if (GetFileAttributesA((dir + "\\exefs\\main").c_str()) == INVALID_FILE_ATTRIBUTES) {
+        note("  no game in " + dir + " (no exefs\\main)");
+        return false;
+    }
+    const std::string path = dir + "\\pkp.ini";
+    std::string kept, line;
+    FILE* f = nullptr;
+    if (!fopen_s(&f, path.c_str(), "rb") && f) {
+        auto keep = [&] {
+            const size_t a = line.find_first_not_of(" \t");
+            const bool ours = a != std::string::npos && (!line.compare(a, 11, "lazy_commit") || !line.compare(a, 7, "heap_gb") ||
+                                                         !line.compare(a, 13, "app_memory_mb"));
+            if (!ours) kept += line + "\n";
+            line.clear();
+        };
+        for (int c; (c = std::fgetc(f)) != EOF;) {
+            if (c == '\n') keep();
+            else if (c != '\r') line += static_cast<char>(c);
+        }
+        if (!line.empty()) keep();
+        std::fclose(f);
+    }
+    kept += "[memory]\nlazy_commit = on\nheap_gb = 9\napp_memory_mb = 8704\n";
+    f = nullptr;
+    bool ok = !fopen_s(&f, path.c_str(), "wb") && f && std::fwrite(kept.data(), 1, kept.size(), f) == kept.size();
+    if (f) ok = !std::fclose(f) && ok;
+    return step("  game settings written to pkp.ini", ok);
+}
+
 static bool usb_test() {
     note("USB test starts");
     bool good = false;
@@ -108,9 +141,9 @@ static bool usb_test() {
         if (f) std::fclose(f);
         step("  read it back", reread);
         if (wrote) step("  delete it", DeleteFileA(path.c_str()) != 0);
-        good = good || (read_ok && reread);
+        good = (read_ok && reread && write_game_settings(dir)) || good;
     }
-    step("a USB drive the game can use", good);
+    step("game folder found and settings written", good);
     return good;
 }
 
@@ -119,7 +152,7 @@ static void controls(bool memory_ok) {
     c.clear[0] = memory_ok ? 0.02f : 0.35f;
     c.clear[1] = memory_ok ? 0.22f : 0.02f;
     c.clear[2] = 0.05f;
-    if (memory_ok && !g_usb_ok) { c.clear[0] = 0.35f; c.clear[1] = 0.25f; c.clear[2] = 0.0f; }   // yellow: no usable USB drive
+    if (memory_ok && !g_usb_ok) { c.clear[0] = 0.35f; c.clear[1] = 0.25f; c.clear[2] = 0.0f; }   // yellow: settings not written
     nxrt::platform::GamepadRaw pad;
     for (uint32_t id = 1; id <= 16; ++id) {
         if (!nxrt::platform::gamepad_poll(id, &pad)) continue;
