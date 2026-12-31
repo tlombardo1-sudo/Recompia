@@ -9,7 +9,7 @@ if ($LASTEXITCODE) { throw 'unpacking the probe package failed' }
 Copy-Item obj/probe/vulkan_dzn.dll, obj/probe/dxil.dll, obj/probe/vcruntime140_app.dll, obj/probe/vcruntime140_1_app.dll pkg/
 Copy-Item obj/probe/Assets/* pkg/Assets/
 Copy-Item $Exe pkg/probe.exe   # the name the manifest starts
-(Get-Content "$PSScriptRoot\..\xbox-probe\AppxManifest.xml" -Raw) -replace 'Version="1\.0\.\d+\.0"', 'Version="1.0.12.0"' -replace 'Name="RecompiaProbe"', 'Name="RecompiaSettings"' -replace 'Recompia Probe', 'Recompia Settings' | Set-Content pkg/AppxManifest.xml
+(Get-Content "$PSScriptRoot\..\xbox-probe\AppxManifest.xml" -Raw) -replace 'Version="1\.0\.\d+\.0"', 'Version="1.0.13.0"' -replace 'Name="RecompiaProbe"', 'Name="RecompiaSettings"' -replace 'Recompia Probe', 'Recompia Settings' | Set-Content pkg/AppxManifest.xml
 & "$sdk\makeappx.exe" pack /o /d pkg /p out/RecompiaSettings.appx
 if ($LASTEXITCODE) { throw 'makeappx failed' }
 $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=RecompiaProbe' -KeyUsage DigitalSignature `

@@ -85,8 +85,10 @@ static bool write_game_settings(const std::string& dir) {
     if (!fopen_s(&f, path.c_str(), "rb") && f) {
         auto keep = [&] {
             const size_t a = line.find_first_not_of(" \t");
-            const bool ours = a != std::string::npos && (!line.compare(a, 11, "lazy_commit") || !line.compare(a, 7, "heap_gb") ||
-                                                         !line.compare(a, 13, "app_memory_mb") || !line.compare(a, 8, "save_dir"));
+            bool ours = false;
+            for (const char* key : {"lazy_commit", "heap_gb", "app_memory_mb", "save_dir", "texture_cap", "shadow_map_scale",
+                                    "shadow_block_mb", "pool_copy_mb", "pool_copy_spare_mb", "upload_slot_kb", "tex_prep_mb"})
+                ours = ours || (a != std::string::npos && !line.compare(a, std::strlen(key), key));
             if (!ours) kept += line + "\n";
             line.clear();
         };
@@ -101,6 +103,10 @@ static bool write_game_settings(const std::string& dir) {
     // The default save folder (%APPDATA%) is not writable for the app, so the game stops when it makes its save: keep saves
     // beside the game.
     kept += "[fs]\nsave_dir = " + dir + "\\save\n";
+    // The app may commit 5120 MiB, graphics memory included, and the game ran out: smaller textures, shadows and buffers
+    // (the first three as the Android build's low memory profile).
+    kept += "[gfx]\ntexture_cap = 2\ntexture_cap_min_px = 256\nshadow_map_scale = 0.25\nshadow_block_mb = 16\n";
+    kept += "[nvn]\npool_copy_mb = 384\npool_copy_spare_mb = 0\nupload_slot_kb = 2048\ntex_prep_mb = 128\n";
     f = nullptr;
     bool ok = !fopen_s(&f, path.c_str(), "wb") && f && std::fwrite(kept.data(), 1, kept.size(), f) == kept.size();
     if (f) ok = !std::fclose(f) && ok;
