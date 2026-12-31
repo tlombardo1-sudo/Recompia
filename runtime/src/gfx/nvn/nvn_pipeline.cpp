@@ -1352,7 +1352,7 @@ VkPipeline create_compute(const ShaderInfo* cs, const ProgLayout& layout) {
     const VkResult cr = vkCreateComputePipelines(vkdev(), g_cache, 1, &ci, nullptr, &pipe);
     if (nxrt::hitch_on_render_thread()) nxrt::hitch_phase_add(nxrt::kHpRenderPipeline, nxrt::hitch_ticks() - tp0);
     if (cr != VK_SUCCESS) {
-        NXLOG_E(kTag, "compute pipeline failed for %s", cs->hash.c_str());
+        NXLOG_E(kTag, "compute pipeline failed for %s (VkResult %d)", cs->hash.c_str(), static_cast<int>(cr));
         return VK_NULL_HANDLE;
     }
     counters().pipelines_created.fetch_add(1);

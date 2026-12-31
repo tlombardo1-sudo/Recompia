@@ -315,7 +315,7 @@ if(NXRT_UWP_CHECK AND TARGET nxrt_game_pkp AND TARGET nxrt_gfx)
         target_include_directories(nxrt_xbox_pkp PRIVATE "${_pkp_src}" "${CMAKE_CURRENT_BINARY_DIR}/xbox_gen" "${CMAKE_CURRENT_SOURCE_DIR}/../recomp/include")
         target_compile_definitions(nxrt_xbox_pkp PRIVATE PKP_RT_DLL WINAPI_FAMILY=WINAPI_FAMILY_APP NXRT_UWP=1)
         target_compile_options(nxrt_xbox_pkp PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/src/os/os_uwp_compat.h")
-        target_link_options(nxrt_xbox_pkp PRIVATE /APPCONTAINER /HIGHENTROPYVA:NO /STACK:134217728 /errorlimit:0)
+        target_link_options(nxrt_xbox_pkp PRIVATE /APPCONTAINER /HIGHENTROPYVA:NO /STACK:134217728 /errorlimit:0 /MAP)   # crash frames by name
         foreach(_m main sdk subsdk0 rtld)
             if(PKP_XBOX_STANDIN)
                 add_library(pkp_standin_${_m} STATIC apps/xbox_standin_module.cpp)
