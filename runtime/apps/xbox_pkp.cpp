@@ -73,6 +73,10 @@ struct View : winrt::implements<View, IFrameworkViewSource, IFrameworkView> {
             _putenv("NXRT_MEMORY_APP_MEMORY_MB=8704");
             // %APPDATA% is not writable for the app: saves go beside the game.
             _putenv(("NXRT_FS_SAVE_DIR=" + winrt::to_string(game) + "\\save").c_str());
+            // Record what holds the memory, twice a second, in LocalState\memory.txt ([diag] soak_csv: one JSON line each).
+            _wremove((local + L"\\memory.txt").c_str());
+            _putenv(("NXRT_DIAG_SOAK_CSV=" + winrt::to_string(local + L"\\memory.txt")).c_str());
+            _putenv("NXRT_DIAG_SOAK_INTERVAL_S=0.5");
             std::string args[] = {"pkp", "--game", winrt::to_string(game), "--log", winrt::to_string(local + L"\\pkp.log"), "--window"};
             char* argv[] = {args[0].data(), args[1].data(), args[2].data(), args[3].data(), args[4].data(), args[5].data(), nullptr};
             const int code = pkp_stub_main(6, argv);
