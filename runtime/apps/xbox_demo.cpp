@@ -86,7 +86,7 @@ static bool write_game_settings(const std::string& dir) {
         auto keep = [&] {
             const size_t a = line.find_first_not_of(" \t");
             const bool ours = a != std::string::npos && (!line.compare(a, 11, "lazy_commit") || !line.compare(a, 7, "heap_gb") ||
-                                                         !line.compare(a, 13, "app_memory_mb"));
+                                                         !line.compare(a, 13, "app_memory_mb") || !line.compare(a, 8, "save_dir"));
             if (!ours) kept += line + "\n";
             line.clear();
         };
@@ -98,6 +98,9 @@ static bool write_game_settings(const std::string& dir) {
         std::fclose(f);
     }
     kept += "[memory]\nlazy_commit = on\nheap_gb = 9\napp_memory_mb = 8704\n";
+    // The default save folder (%APPDATA%) is not writable for the app, so the game stops when it makes its save: keep saves
+    // beside the game.
+    kept += "[fs]\nsave_dir = " + dir + "\\save\n";
     f = nullptr;
     bool ok = !fopen_s(&f, path.c_str(), "wb") && f && std::fwrite(kept.data(), 1, kept.size(), f) == kept.size();
     if (f) ok = !std::fclose(f) && ok;
