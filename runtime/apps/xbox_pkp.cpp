@@ -68,6 +68,9 @@ struct View : winrt::implements<View, IFrameworkViewSource, IFrameworkView> {
             // The game asks for a 10.4 GiB heap and the app may commit 5120 MiB (GPU memory included): charge a heap page
             // only when the game first touches it ([memory] lazy_commit, mem/lazy_commit.h).
             _putenv("NXRT_MEMORY_LAZY_COMMIT=on");
+            // Tell the game it has less memory, so it asks for a smaller heap: the sizes the Android build uses on 12 GB phones.
+            _putenv("NXRT_MEMORY_HEAP_GB=9");
+            _putenv("NXRT_MEMORY_APP_MEMORY_MB=8704");
             std::string args[] = {"pkp", "--game", winrt::to_string(game), "--log", winrt::to_string(local + L"\\pkp.log"), "--window"};
             char* argv[] = {args[0].data(), args[1].data(), args[2].data(), args[3].data(), args[4].data(), args[5].data(), nullptr};
             const int code = pkp_stub_main(6, argv);
