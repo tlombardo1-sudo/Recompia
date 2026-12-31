@@ -77,7 +77,7 @@ struct View : winrt::implements<View, IFrameworkViewSource, IFrameworkView> {
             _wremove((local + L"\\memory.txt").c_str());
             _putenv(("NXRT_DIAG_SOAK_CSV=" + winrt::to_string(local + L"\\memory.txt")).c_str());
             _putenv("NXRT_DIAG_SOAK_INTERVAL_S=0.5");
-            // No shader preload held in memory at boot (the Android build's low memory choice): shaders are read as they are used.
+            // The smallest shader preload (the runtime keeps at least 64 MiB), as the Android build asks for on low memory.
             _putenv("NXRT_NVN_SHADER_PRELOAD_MB=0");
             std::string args[] = {"pkp", "--game", winrt::to_string(game), "--log", winrt::to_string(local + L"\\pkp.log"), "--window"};
             char* argv[] = {args[0].data(), args[1].data(), args[2].data(), args[3].data(), args[4].data(), args[5].data(), nullptr};
