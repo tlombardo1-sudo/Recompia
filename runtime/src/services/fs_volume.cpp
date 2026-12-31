@@ -866,7 +866,7 @@ uint32_t Volume::commit() {
             for (stdfs::recursive_directory_iterator it(s.cpath(t), we), end; !we && it != end; it.increment(we)) {
                 std::error_code e2;
                 if (!it->is_regular_file(e2)) continue;
-                std::string g = to_u8(stdfs::relative(it->path(), s.root, e2));
+                std::string g = to_u8(it->path().lexically_relative(s.root));
                 if (e2) continue;
                 std::replace(g.begin(), g.end(), '\\', '/');
                 if (hold(root_u8, g)) any_held = true;
@@ -885,7 +885,7 @@ uint32_t Volume::commit() {
     std::error_code walk;
     for (stdfs::recursive_directory_iterator it(s.work, walk), end; !walk && it != end; it.increment(walk)) {
         std::error_code e2;
-        std::string g = to_u8(stdfs::relative(it->path(), s.work, e2));
+        std::string g = to_u8(it->path().lexically_relative(s.work));
         std::replace(g.begin(), g.end(), '\\', '/');
         const bool is_dir = !e2 && it->is_directory(e2);
         if (e2) return refuse(static_cast<DWORD>(e2.value()), "the changed files could not be listed", false);

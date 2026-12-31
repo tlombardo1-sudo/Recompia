@@ -272,7 +272,7 @@ void SaveOverlay::load_image() {
     std::error_code ec;
     uint64_t total = 0;
     for (auto it = stdfs::recursive_directory_iterator(root, ec); !ec && it != stdfs::recursive_directory_iterator(); it.increment(ec)) {
-        std::string rel = "/" + stdfs::relative(it->path(), root, ec).generic_string();
+        std::string rel = "/" + it->path().lexically_relative(root).generic_string();
         if (it->is_directory(ec)) {
             dirs_.insert(rel);
             continue;
