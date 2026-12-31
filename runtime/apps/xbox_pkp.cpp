@@ -6,6 +6,7 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.ApplicationModel.Core.h>
 #include <winrt/Windows.Storage.h>
+#include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Core.h>
 
 #include <cstdio>
@@ -26,6 +27,44 @@ void note(const std::wstring& s) {
     if (!_wfopen_s(&f, g_notes.c_str(), L"a") && f) {
         std::fwprintf(f, L"%ls\n", s.c_str());
         std::fclose(f);
+    }
+}
+
+std::wstring mib(unsigned long long bytes) { return std::to_wstring(bytes >> 20) + L" MiB"; }
+
+// Commits `base` in 128 MiB steps until Windows refuses or 6 GiB, and returns how much it took. Nothing is touched.
+unsigned long long commit_until_refused(char* base, unsigned long& error) {
+    constexpr unsigned long long kStep = 128ull << 20, kMost = 6ull << 30;
+    unsigned long long done = 0;
+    error = 0;
+    while (done < kMost) {
+        if (!VirtualAllocFromApp(base + done, static_cast<SIZE_T>(kStep), MEM_COMMIT, PAGE_READWRITE)) {
+            error = GetLastError();
+            break;
+        }
+        done += kStep;
+    }
+    return done;
+}
+
+// How much this app can really commit, as the two kinds of memory the runtime's heap can be: a section, or private memory.
+void memory_ceiling() {
+    using winrt::Windows::System::MemoryManager;
+    note(L"app memory limit " + mib(MemoryManager::AppMemoryUsageLimit()) + L", in use " + mib(MemoryManager::AppMemoryUsage()));
+    constexpr unsigned long long kSize = 8ull << 30;
+    unsigned long error = 0;
+    if (HANDLE sec = CreateFileMappingFromApp(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_RESERVE, kSize, nullptr)) {
+        if (void* view = MapViewOfFileFromApp(sec, FILE_MAP_ALL_ACCESS, 0, 0)) {
+            const unsigned long long got = commit_until_refused(static_cast<char*>(view), error);
+            note(L"section memory: " + mib(got) + L" committed, error " + std::to_wstring(error));
+            UnmapViewOfFile(view);
+        }
+        CloseHandle(sec);
+    }
+    if (void* p = VirtualAllocFromApp(nullptr, static_cast<SIZE_T>(kSize), MEM_RESERVE, PAGE_NOACCESS)) {
+        const unsigned long long got = commit_until_refused(static_cast<char*>(p), error);
+        note(L"private memory: " + mib(got) + L" committed, error " + std::to_wstring(error));
+        VirtualFree(p, 0, MEM_RELEASE);
     }
 }
 
@@ -59,6 +98,7 @@ struct View : winrt::implements<View, IFrameworkViewSource, IFrameworkView> {
         g_notes = local + L"\\xbox.txt";
         _wremove(g_notes.c_str());
         CoreWindow::GetForCurrentThread().Activate();
+        memory_ceiling();
         const std::wstring game = find_game(local);
         if (game.empty()) {
             note(L"no game folder: need exefs\\main in LocalState\\game or <USB>:\\recompia");
