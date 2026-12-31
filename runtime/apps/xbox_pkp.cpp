@@ -30,44 +30,6 @@ void note(const std::wstring& s) {
     }
 }
 
-std::wstring mib(unsigned long long bytes) { return std::to_wstring(bytes >> 20) + L" MiB"; }
-
-// Commits `base` in 128 MiB steps until Windows refuses or 6 GiB, and returns how much it took. Nothing is touched.
-unsigned long long commit_until_refused(char* base, unsigned long& error) {
-    constexpr unsigned long long kStep = 128ull << 20, kMost = 6ull << 30;
-    unsigned long long done = 0;
-    error = 0;
-    while (done < kMost) {
-        if (!VirtualAllocFromApp(base + done, static_cast<SIZE_T>(kStep), MEM_COMMIT, PAGE_READWRITE)) {
-            error = GetLastError();
-            break;
-        }
-        done += kStep;
-    }
-    return done;
-}
-
-// How much this app can really commit, as the two kinds of memory the runtime's heap can be: a section, or private memory.
-void memory_ceiling() {
-    using winrt::Windows::System::MemoryManager;
-    note(L"app memory limit " + mib(MemoryManager::AppMemoryUsageLimit()) + L", in use " + mib(MemoryManager::AppMemoryUsage()));
-    constexpr unsigned long long kSize = 8ull << 30;
-    unsigned long error = 0;
-    if (HANDLE sec = CreateFileMappingFromApp(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_RESERVE, kSize, nullptr)) {
-        if (void* view = MapViewOfFileFromApp(sec, FILE_MAP_ALL_ACCESS, 0, 0)) {
-            const unsigned long long got = commit_until_refused(static_cast<char*>(view), error);
-            note(L"section memory: " + mib(got) + L" committed, error " + std::to_wstring(error));
-            UnmapViewOfFile(view);
-        }
-        CloseHandle(sec);
-    }
-    if (void* p = VirtualAllocFromApp(nullptr, static_cast<SIZE_T>(kSize), MEM_RESERVE, PAGE_NOACCESS)) {
-        const unsigned long long got = commit_until_refused(static_cast<char*>(p), error);
-        note(L"private memory: " + mib(got) + L" committed, error " + std::to_wstring(error));
-        VirtualFree(p, 0, MEM_RELEASE);
-    }
-}
-
 bool has_game(const std::wstring& dir) {
     const DWORD a = GetFileAttributesW((dir + L"\\exefs\\main").c_str());
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
@@ -98,7 +60,8 @@ struct View : winrt::implements<View, IFrameworkViewSource, IFrameworkView> {
         g_notes = local + L"\\xbox.txt";
         _wremove(g_notes.c_str());
         CoreWindow::GetForCurrentThread().Activate();
-        memory_ceiling();
+        using winrt::Windows::System::MemoryManager;
+        note(L"app memory limit " + std::to_wstring(MemoryManager::AppMemoryUsageLimit() >> 20) + L" MiB");
         const std::wstring game = find_game(local);
         if (game.empty()) {
             note(L"no game folder: need exefs\\main in LocalState\\game or <USB>:\\recompia");
@@ -108,6 +71,9 @@ struct View : winrt::implements<View, IFrameworkViewSource, IFrameworkView> {
             // The game asks for a 10.4 GiB heap and the app may commit 5120 MiB (GPU memory included): charge a heap page
             // only when the game first touches it ([memory] lazy_commit, mem/lazy_commit.h).
             _putenv("NXRT_MEMORY_LAZY_COMMIT=on");
+            // A section (the runtime's usual heap) can only be committed up to 896 MiB here (Series X, app type Game), private
+            // memory up to 4992 MiB: keep the heap in private memory. No alias views of it then, as on Linux.
+            _putenv("NXRT_MEMORY_HEAP_SECTION=0");
             // Tell the game it has less memory, so it asks for a smaller heap: the sizes the Android build uses on 12 GB phones.
             _putenv("NXRT_MEMORY_HEAP_GB=9");
             _putenv("NXRT_MEMORY_APP_MEMORY_MB=8704");
