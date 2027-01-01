@@ -1,6 +1,7 @@
 """On the console: build the game's libraries if they are not there yet (pkp_build.py), then link them into
 <out>/pkp.dll, which the Xbox game app loads.   link_xbox.py <dump folder> <out folder>"""
 import os
+import shutil
 import subprocess
 import sys
 
@@ -25,8 +26,30 @@ zig = next((p for p in (os.path.join(tools, 'zig', 'zig.exe'), os.path.join(tool
 if not zig:
     zig = next(os.path.join(d, 'zig.exe') for d, _, files in os.walk(tools) if 'zig.exe' in files)
 temp = os.environ['TEMP']
-os.environ['ZIG_LOCAL_CACHE_DIR'] = os.path.join(temp, 'zig-local')
-os.environ['ZIG_GLOBAL_CACHE_DIR'] = os.path.join(temp, 'zig-global')
+# Zig finds its libraries beside its own exe, which in an installed app resolves to a \\?\Volume{...} path, where the
+# forward slashes it uses do not work. Point it at a copy on the dump's drive.
+source = os.path.join(os.path.dirname(zig), 'lib')
+copy = os.path.join(out, 'zig-lib')
+marker = os.path.join(copy, 'copied.txt')
+if not os.path.isfile(marker):
+    print('copying the compiler libraries to the USB drive (once, several minutes)', flush=True)
+    shutil.rmtree(copy, ignore_errors=True)
+    for count, (folder, _, files) in enumerate(os.walk(source)):
+        target = os.path.join(copy, os.path.relpath(folder, source))
+        os.makedirs(target, exist_ok=True)
+        for name in files:
+            shutil.copyfile(os.path.join(folder, name), os.path.join(target, name))
+        if count % 100 == 0:
+            print('  %d folders copied' % count, flush=True)
+    with open(marker, 'w') as f:
+        f.write('complete')
+os.environ['ZIG_LIB_DIR'] = os.path.normpath(copy)
+# a cache of its own, started clean: the last try left damaged entries
+cache = os.path.join(out, 'zig-cache-dll')
+shutil.rmtree(cache, ignore_errors=True)
+os.environ['ZIG_LOCAL_CACHE_DIR'] = cache
+os.environ['ZIG_GLOBAL_CACHE_DIR'] = cache
+print('compiler libraries: ' + os.environ['ZIG_LIB_DIR'], flush=True)
 wrapper = os.path.join(temp, 'nx_game_main.cpp')
 with open(wrapper, 'w') as f:
     f.write('int pkp_stub_main(int argc, char** argv);\n'

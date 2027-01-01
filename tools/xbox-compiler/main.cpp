@@ -127,7 +127,7 @@ static void run_tests() {
     winrt::init_apartment();
     const std::wstring package{winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path()};
     const std::wstring python = package + L"\\tools\\python\\python.exe";
-    line(L"Recompia on-console build (step 3: pkp.dll). Leave this app open; it can take hours.");
+    line(L"Recompia on-console build (step 3b: pkp.dll). Leave this app open; it can take hours.");
     const std::wstring temp = g_local + L"\\temp";
     CreateDirectoryW(temp.c_str(), nullptr);
     SetEnvironmentVariableW(L"TEMP", temp.c_str());
