@@ -1023,6 +1023,11 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
     Impl::Target& t = s.targets[s.cur_image];
     s.cap_frame = s.cap_pending.load(std::memory_order_acquire) && (s.headless || s.capture_supported);
     s.cap_frame_bare = s.cap_frame && s.cap_bare.load(std::memory_order_relaxed);
+    if (!s.cap_frame && s.cap_pending.load(std::memory_order_relaxed)) {
+        static bool said = false;
+        if (!said) NXLOG_W(kTag, "screenshot asked for, but this surface does not let its images be read");
+        said = true;
+    }
     if (s.overlay) s.overlay(s.info);
     const bool x_here = s.x_open;
     s.x_open = false;

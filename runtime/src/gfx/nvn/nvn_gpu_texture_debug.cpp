@@ -231,7 +231,10 @@ bool snapshot_write(int index, const std::string& path, std::string* stats) {
 
 bool dump_texture(Texture* t, const std::string& path, std::string* stats) {
     TexGpu* g = t ? t->gpu : nullptr;
-    if (!g || g->failed || g->layout == VK_IMAGE_LAYOUT_UNDEFINED) return false;
+    if (!g || g->failed || g->layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+        if (stats) *stats = !g ? "no GPU image" : g->failed ? "the image failed to be created" : "nothing was ever written to it";
+        return false;
+    }
     const VkFormat f = g->format;
     uint32_t bpp = 0;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -262,7 +265,10 @@ bool dump_texture(Texture* t, const std::string& path, std::string* stats) {
         vkCmdCopyImageToBuffer(fr.cb, g->img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buffer, 1, &r);
         move_layout(fr, *g, prev);
     });
-    if (!rb) return false;
+    if (!rb) {
+        if (stats) *stats = "no read-back buffer";
+        return false;
+    }
     device().invalidate_buffer(rb);
     const bool ok = convert_png_impl(static_cast<const uint8_t*>(rb.mapped), f, e, bpp, aspect, path, stats);
     device().destroy_buffer(rb);

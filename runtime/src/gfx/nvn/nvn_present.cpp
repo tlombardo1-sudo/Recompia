@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 #include "nxrt/color_matrix.h"
@@ -28,8 +29,14 @@ namespace nxrt::nvn::be::gpu {
 
 namespace {
 struct CaptureEnd {
+    Texture* shot = nullptr;   // a wanted frame: the game's own picture, read back from the GPU after the present
+    std::string shot_path;
     ~CaptureEnd() {
         trace_dump_targets();
+        if (!shot) return;
+        std::string stats;
+        const bool ok = dump_texture(shot, shot_path, &stats);
+        NXLOG_I("nvn.shot", "%s -> %s: %s", shot_path.c_str(), ok ? "written" : "not written", stats.c_str());
     }
 };
 
@@ -107,6 +114,9 @@ void present_on_render_thread(Window* w, int index, bool again) {
             char name[64];
             std::snprintf(name, sizeof name, "/%06lld.png", static_cast<long long>(n));
             rend->request_screenshot(g_shot_dir + name);
+            capture_end.shot = t;
+            std::snprintf(name, sizeof name, "/%06lld_game.png", static_cast<long long>(n));
+            capture_end.shot_path = g_shot_dir + name;
         }
     }
     gfx::FrameInfo fi;
