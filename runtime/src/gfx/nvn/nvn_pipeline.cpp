@@ -1353,6 +1353,14 @@ VkPipeline create_compute(const ShaderInfo* cs, const ProgLayout& layout) {
     if (nxrt::hitch_on_render_thread()) nxrt::hitch_phase_add(nxrt::kHpRenderPipeline, nxrt::hitch_ticks() - tp0);
     if (cr != VK_SUCCESS) {
         NXLOG_E(kTag, "compute pipeline failed for %s (VkResult %d)", cs->hash.c_str(), static_cast<int>(cr));
+#if defined(_WIN32)
+        // The Xbox build of the D3D12 driver keeps the real cause in an exported string.
+        if (HMODULE dzn = GetModuleHandleA("vulkan_dzn.dll")) {
+            static std::atomic<int> told{0};
+            const char* why = reinterpret_cast<const char*>(GetProcAddress(dzn, "nx_cs_error"));
+            if (why && told.fetch_add(1) < 4) NXLOG_E(kTag, "driver: %s", why);
+        }
+#endif
         return VK_NULL_HANDLE;
     }
     counters().pipelines_created.fetch_add(1);

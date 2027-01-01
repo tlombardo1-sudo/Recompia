@@ -28,6 +28,8 @@ python (Join-Path $PSScriptRoot 'patch_wsi.py') (Join-Path $src 'src\vulkan\wsi\
 if ($LASTEXITCODE) { throw 'patching the window code failed' }
 python (Join-Path $PSScriptRoot 'patch_cmd.py') (Join-Path $src 'src\microsoft\vulkan\dzn_cmd_buffer.c')
 if ($LASTEXITCODE) { throw 'patching the draw code failed' }
+python (Join-Path $PSScriptRoot 'patch_diag.py') (Join-Path $src 'src\microsoft\vulkan\dzn_pipeline.c')
+if ($LASTEXITCODE) { throw 'patching the pipeline code failed' }
 
 $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
 $vcvars = Join-Path $vsRoot 'VC\Auxiliary\Build\vcvarsall.bat'
@@ -39,7 +41,7 @@ if (-not (Test-Path $storeLib)) { throw 'the Store CRT is missing' }
 $stubs = (Join-Path $work 'stubs.obj').Replace('\', '/')
 cl /nologo /c /O2 /MD "/Fo$stubs" (Join-Path $PSScriptRoot 'stubs.c')
 if ($LASTEXITCODE) { throw 'compiling stubs failed' }
-$linkArgs = "['/LIBPATH:$storeLib', '$stubs', 'WindowsApp.lib', '/APPCONTAINER']"
+$linkArgs = "['/LIBPATH:$storeLib', '$stubs', 'WindowsApp.lib', '/APPCONTAINER', '/MAP']"
 $cross = Join-Path $work 'uwp-x64.cross.ini'
 @"
 [binaries]
@@ -79,3 +81,5 @@ if ($LASTEXITCODE) { throw 'building vulkan_dzn.dll failed' }
 $dll = Join-Path $build 'src\microsoft\vulkan\vulkan_dzn.dll'
 dumpbin /nologo /dependents $dll
 Copy-Item $dll out/
+$map = Get-ChildItem (Join-Path $build 'src\microsoft\vulkan') -Filter 'vulkan_dzn*.map' | Select-Object -First 1
+if ($map) { python (Join-Path $PSScriptRoot 'name_offsets.py') $map.FullName d7c4 b4be 4549 }
