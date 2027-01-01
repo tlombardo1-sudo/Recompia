@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
+#include <cstdio>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -85,7 +87,66 @@ void wait_photos() {
     for (int i = 0; i < 300 && g_photos.load() > 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
 }
 
+#if defined(NXRT_UWP)
+// SDL has no UWP build (sdl_uwp.cpp): a plain PNG writer, uncompressed (zlib "stored" blocks), is enough for diagnostics.
+static bool write_png_stored(const std::string& path, const uint8_t* rgba, uint32_t w, uint32_t h) {
+    uint32_t table[256];
+    for (uint32_t n = 0; n < 256; ++n) {
+        uint32_t c = n;
+        for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+        table[n] = c;
+    }
+    auto be = [](std::vector<uint8_t>& v, uint32_t x) { for (int s = 24; s >= 0; s -= 8) v.push_back(static_cast<uint8_t>(x >> s)); };
+    std::vector<uint8_t> raw;   // each row: filter byte 0, then the pixels
+    raw.reserve((static_cast<size_t>(w) * 4 + 1) * h);
+    for (uint32_t y = 0; y < h; ++y) {
+        raw.push_back(0);
+        const uint8_t* row = rgba + static_cast<size_t>(y) * w * 4;
+        raw.insert(raw.end(), row, row + static_cast<size_t>(w) * 4);
+        for (uint32_t x = 0; x < w; ++x) raw[raw.size() - static_cast<size_t>(w) * 4 + x * 4 + 3] = 255;   // show the colours, whatever alpha holds
+    }
+    std::vector<uint8_t> z = {0x78, 0x01};
+    for (size_t at = 0; at < raw.size();) {
+        const size_t n = std::min<size_t>(raw.size() - at, 65535);
+        z.push_back(at + n == raw.size() ? 1 : 0);
+        z.push_back(static_cast<uint8_t>(n)); z.push_back(static_cast<uint8_t>(n >> 8));
+        z.push_back(static_cast<uint8_t>(~n)); z.push_back(static_cast<uint8_t>(~n >> 8));
+        z.insert(z.end(), raw.begin() + at, raw.begin() + at + n);
+        at += n;
+    }
+    uint32_t a = 1, b = 0;
+    for (uint8_t c : raw) { a = (a + c) % 65521; b = (b + a) % 65521; }
+    be(z, (b << 16) | a);
+
+    std::vector<uint8_t> out = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+    auto chunk = [&](const char* type, const std::vector<uint8_t>& data) {
+        be(out, static_cast<uint32_t>(data.size()));
+        const size_t from = out.size();
+        out.insert(out.end(), type, type + 4);
+        out.insert(out.end(), data.begin(), data.end());
+        uint32_t c = 0xFFFFFFFFu;
+        for (size_t i = from; i < out.size(); ++i) c = table[(c ^ out[i]) & 255] ^ (c >> 8);
+        be(out, c ^ 0xFFFFFFFFu);
+    };
+    std::vector<uint8_t> head;
+    be(head, w); be(head, h);
+    head.insert(head.end(), {8, 6, 0, 0, 0});   // 8 bits, RGBA
+    chunk("IHDR", head);
+    chunk("IDAT", z);
+    chunk("IEND", {});
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = std::fwrite(out.data(), 1, out.size(), f) == out.size();
+    return std::fclose(f) == 0 && ok;
+}
+#endif
+
 bool save_png_rgba(const std::string& path, const uint8_t* rgba, uint32_t w, uint32_t h) {
+#if defined(NXRT_UWP)
+    const bool written = write_png_stored(path, rgba, w, h);
+    if (!written) NXLOG_E(kTag, "could not write %s (errno %d)", path.c_str(), errno);
+    return written;
+#else
     SDL_Surface* s = SDL_CreateSurfaceFrom(static_cast<int>(w), static_cast<int>(h), SDL_PIXELFORMAT_RGBA32, const_cast<uint8_t*>(rgba),
                                            static_cast<int>(w * 4));
     if (!s) return false;
@@ -93,6 +154,7 @@ bool save_png_rgba(const std::string& path, const uint8_t* rgba, uint32_t w, uin
     SDL_DestroySurface(s);
     if (!ok) NXLOG_E(kTag, "could not write %s: %s", path.c_str(), SDL_GetError());
     return ok;
+#endif
 }
 
 bool load_png_rgba(const std::string& path, std::vector<uint8_t>* rgba, uint32_t* w, uint32_t* h) {

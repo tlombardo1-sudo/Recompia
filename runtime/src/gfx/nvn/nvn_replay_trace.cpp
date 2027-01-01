@@ -13,6 +13,11 @@ struct TraceSnap { int index; int draw; std::string name; std::string desc; };
 static std::vector<TraceSnap> g_trace_snaps;
 static std::vector<int> g_trace_snap_draws;   // [nvn] trace_snap: draw numbers after which the targets are copied
 static bool g_trace_snap_read = false;
+// The trace's pictures go to [nvn] shot_dir when it is set (an app's working directory is not writable), else the working directory.
+static std::string trace_out_dir() {
+    const std::string dir = nxrt::config_get_str("nvn", "shot_dir", "");
+    return dir.empty() ? dir : dir + "/";
+}
 static std::vector<std::string> g_trace_snap_fs;
 static bool g_trace_snap_sampled = false;           // [nvn] trace_snap_sampled = 1: a snapshot draw also copies the textures that draw samples
 static std::vector<Texture*> g_trace_sampled;       // textures sampled by the last traced draw
@@ -408,7 +413,7 @@ void trace_snap_after_draw() {
         const int idx = snapshot_record(t, *F);
         if (idx < 0) return;
         char buf[96];
-        g_trace_snaps.push_back({idx, g_trace_n, std::string("snap_d") + std::to_string(g_trace_n) + "_t" + std::to_string(t->id) + "_" + (t->fmt ? t->fmt->name : "x") + ".png", tex_desc(t, buf, sizeof buf)});
+        g_trace_snaps.push_back({idx, g_trace_n, trace_out_dir() + "snap_f" + std::to_string(counters().presents.load()) + "_d" + std::to_string(g_trace_n) + "_t" + std::to_string(t->id) + "_" + (t->fmt ? t->fmt->name : "x") + ".png", tex_desc(t, buf, sizeof buf)});
     };
     for (uint32_t i = 0; i < S.ncolor; ++i) take(S.color_tex[i].get());
     take(S.depth_tex.get());
@@ -434,7 +439,7 @@ void trace_dump_targets() {
     for (const Ref<Texture>& t : list) {
         char buf[96];
         std::string stats;
-        const std::string png = std::string("trace_t") + std::to_string(t->id) + "_" + (t->fmt ? t->fmt->name : "x") + ".png";
+        const std::string png = trace_out_dir() + "trace_f" + std::to_string(counters().presents.load()) + "_t" + std::to_string(t->id) + "_" + (t->fmt ? t->fmt->name : "x") + ".png";
         const bool ok = dump_texture(t.get(), png, &stats);
         NXLOG_I("nvn.trace", "target %s -> %s: %s", tex_desc(t.get(), buf, sizeof buf), ok ? png.c_str() : "(not dumped)", stats.c_str());
     }

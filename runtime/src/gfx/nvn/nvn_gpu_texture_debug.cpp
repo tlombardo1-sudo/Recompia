@@ -249,7 +249,9 @@ bool dump_texture(Texture* t, const std::string& path, std::string* stats) {
         case VK_FORMAT_D16_UNORM: bpp = 2; aspect = VK_IMAGE_ASPECT_DEPTH_BIT; break;
         case VK_FORMAT_D32_SFLOAT: case VK_FORMAT_D32_SFLOAT_S8_UINT: bpp = 4; aspect = VK_IMAGE_ASPECT_DEPTH_BIT; break;
         case VK_FORMAT_D24_UNORM_S8_UINT: bpp = 4; aspect = VK_IMAGE_ASPECT_DEPTH_BIT; break;
-        default: return false;
+        default:
+            if (stats) *stats = "format " + std::to_string(static_cast<int>(f)) + " is not handled";
+            return false;
     }
     const VkExtent3D e = level_extent(g->base, 0);
     const uint64_t size = static_cast<uint64_t>(e.width) * e.height * bpp;

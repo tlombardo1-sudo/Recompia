@@ -89,8 +89,15 @@ struct View : winrt::implements<View, IFrameworkViewSource, IFrameworkView> {
             // with what its render targets hold ([nvn] shot_frames / trace_frame).
             CreateDirectoryW((local + L"\\shots").c_str(), nullptr);
             _putenv(("NXRT_NVN_SHOT_DIR=" + winrt::to_string(local + L"\\shots")).c_str());
-            _putenv("NXRT_NVN_SHOT_FRAMES=600:3600:300");
-            _putenv("NXRT_NVN_TRACE_FRAME=1200");
+            _putenv("NXRT_NVN_SHOT_FRAMES=450,600:3600:300");
+            // Paint frames 300 to 599 (about five seconds) magenta on their way to the screen, to test that way.
+            _putenv("NXRT_NVN_TEST_FRAMES=300:599");
+            // Trace two later frames, with the render targets copied after some of their draws.
+            _putenv("NXRT_NVN_TRACE_FRAME=1800,2700");
+            _putenv("NXRT_NVN_TRACE_SNAP=1,10,50,150,400");
+            // The graphics driver's own notes (failed pipelines) beside the other logs.
+            _wremove((local + L"\\dzn.log").c_str());
+            _putenv(("NXRT_DZN_LOG=" + winrt::to_string(local + L"\\dzn.log")).c_str());
             std::string args[] = {"pkp", "--game", winrt::to_string(game), "--log", winrt::to_string(local + L"\\pkp.log"), "--window"};
             char* argv[] = {args[0].data(), args[1].data(), args[2].data(), args[3].data(), args[4].data(), args[5].data(), nullptr};
             const int code = pkp_stub_main(6, argv);

@@ -64,6 +64,14 @@ void read_shots() {
     }
 }
 
+// [nvn] test_frames = "from:to" (NXRT_NVN_TEST_FRAMES): in those presented frames the game's picture is painted magenta just before it is
+// shown. Magenta on the screen means the way from the picture to the screen works.
+bool test_colour_wanted(int64_t n) {
+    static const std::string spec = nxrt::config_get_str("nvn", "test_frames", "");
+    long long a = 0, b = -1;
+    return std::sscanf(spec.c_str(), "%lld:%lld", &a, &b) == 2 && n >= a && n <= b;
+}
+
 bool shot_wanted(int64_t n) {
     if (!g_shots_read) read_shots();
     for (const ShotSpec& s : g_shots)
@@ -137,6 +145,15 @@ void present_on_render_thread(Window* w, int index, bool again) {
     if (early) f.cb = early;
     {
         NXFT("present.transition");
+        const int64_t n = static_cast<int64_t>(counters().presents.load());
+        if (test_colour_wanted(n)) {
+            tex_transition(t, f, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            const VkClearColorValue magenta = {{1.0f, 0.0f, 1.0f, 1.0f}};
+            const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(f.cb, tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &magenta, 1, &range);
+            static bool said = false;
+            if (!said) { said = true; NXLOG_I("nvn.shot", "test colour from presented frame %lld", static_cast<long long>(n)); }
+        }
         tex_transition(t, f, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         src = tex_present_view(t);
     }
