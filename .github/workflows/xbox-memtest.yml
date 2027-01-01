@@ -1,0 +1,28 @@
+name: Xbox memory test
+
+on:
+  push:
+    branches: [xbox-probe]
+    paths: ['tools/xbox-memtest/**', '.github/workflows/xbox-memtest.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and sign
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VS=%%i"
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          pwsh -NoProfile -File tools\xbox-memtest\build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xbox-memtest
+          path: out/*.appx
+          if-no-files-found: error
