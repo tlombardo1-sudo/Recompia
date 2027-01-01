@@ -30,6 +30,8 @@ python (Join-Path $PSScriptRoot 'patch_cmd.py') (Join-Path $src 'src\microsoft\v
 if ($LASTEXITCODE) { throw 'patching the draw code failed' }
 python (Join-Path $PSScriptRoot 'patch_diag.py') (Join-Path $src 'src\microsoft\vulkan\dzn_pipeline.c')
 if ($LASTEXITCODE) { throw 'patching the pipeline code failed' }
+python (Join-Path $PSScriptRoot 'patch_wave.py') (Join-Path $src 'src\microsoft\compiler\nir_to_dxil.c')
+if ($LASTEXITCODE) { throw 'patching the shader compiler failed' }
 
 $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
 $vcvars = Join-Path $vsRoot 'VC\Auxiliary\Build\vcvarsall.bat'
