@@ -5,19 +5,33 @@ root = sys.argv[1]
 
 LOG = r'''
 #include <stdio.h>
-/* Pipeline failures, in the app's temporary folder (LocalState's neighbour in Device Portal: AC\Temp\dzn.log). */
+/* Pipeline failures, in the file the app names in NXRT_DZN_LOG, else in its temporary folder (AC\Temp\dzn.log). */
 static void
 nx_dzn_log(const char *what, long code)
 {
    wchar_t path[MAX_PATH + 16];
-   DWORD n = GetTempPathW(MAX_PATH, path);
-   if (!n || n > MAX_PATH)
-      return;
-   wcscat(path, L"dzn.log");
+   DWORD n = GetEnvironmentVariableW(L"NXRT_DZN_LOG", path, MAX_PATH);
+   if (!n || n >= MAX_PATH) {
+      n = GetTempPathW(MAX_PATH, path);
+      if (!n || n > MAX_PATH)
+         return;
+      wcscat(path, L"dzn.log");
+   }
    FILE *f = _wfopen(path, L"a");
    if (f) {
       fprintf(f, "%s: 0x%08lx\n", what, (unsigned long)code);
       fclose(f);
+   }
+}
+
+/* One line when the first pipeline is made, so that an empty log means "no failures" and not "no log". */
+static void
+nx_dzn_log_once(void)
+{
+   static int said;
+   if (!said) {
+      said = 1;
+      nx_dzn_log("driver log started (first graphics pipeline)", 0);
    }
 }
 '''
@@ -54,7 +68,7 @@ one('assert(!FAILED(hres));\n      he = _mesa_hash_table_insert',
 
 # graphics pipelines made ahead (compute: patch_diag.py)
 s, n = re.subn(r'( +)(hres = ID3D12Device4_CreatePipelineState\(device->dev, stream_desc,[^;]*;)',
-               lambda m: f'{m[1]}{m[2]}\n{m[1]}if (FAILED(hres))\n{m[1]}   nx_dzn_log("graphics pipeline failed", hres);', s)
+               lambda m: f'{m[1]}{m[2]}\n{m[1]}nx_dzn_log_once();\n{m[1]}if (FAILED(hres))\n{m[1]}   nx_dzn_log("graphics pipeline failed", hres);', s)
 if n != 1:
     sys.exit('patch_pso: graphics creation not found')
 open(path, 'w', encoding='utf-8').write(s)
