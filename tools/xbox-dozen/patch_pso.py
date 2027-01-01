@@ -45,6 +45,22 @@ nx_dzn_skipped_draw(void)
       next *= 10;
    }
 }
+
+/* A refused pipeline's shader, beside the log (<log>.vs.bin and so on). */
+static void
+nx_dzn_dump(const char *stage, const void *data, size_t size)
+{
+   wchar_t path[MAX_PATH + 32];
+   DWORD n = GetEnvironmentVariableW(L"NXRT_DZN_LOG", path, MAX_PATH);
+   if (!n || n >= MAX_PATH || !data || !size)
+      return;
+   swprintf(path + n, 32, L".%hs.bin", stage);
+   FILE *f = _wfopen(path, L"wb");
+   if (f) {
+      fwrite(data, 1, size, f);
+      fclose(f);
+   }
+}
 '''
 
 def edit(name, pairs):
@@ -106,8 +122,43 @@ RETRY = r'''if (FAILED(hres)) {
                nx_dzn_log("  retry without depth", hres);
             }
          }
-         if (FAILED(hres))
+         if (FAILED(hres)) {
             variant->state = NULL;
+
+            /* nothing helped: say what else it holds, and see whether the pixel shader is the part refused */
+            static int dumped;
+            static const char *stages[] = { "vs", "tcs", "tes", "gs", "ps" };
+            for (int i = 0; i < MAX_VERTEX_GENERIC_ATTRIBS && pipeline->templates.inputs[i].SemanticName; i++) {
+               const D3D12_INPUT_ELEMENT_DESC *in = &pipeline->templates.inputs[i];
+               snprintf(what, sizeof(what), "  input %u: format %d, slot %u, offset %u, per instance %d",
+                        in->SemanticIndex, (int)in->Format, in->InputSlot, in->AlignedByteOffset, (int)in->InputSlotClass);
+               nx_dzn_log(what, 0);
+            }
+            for (int i = 0; i < 5; i++) {
+               const D3D12_SHADER_BYTECODE *bc = pipeline->templates.shaders[i].bc;
+               if (!bc)
+                  continue;
+               snprintf(what, sizeof(what), "  shader %s: bytes (hex)", stages[i]);
+               nx_dzn_log(what, (long)bc->BytecodeLength);
+               if (!dumped)
+                  nx_dzn_dump(stages[i], bc->pShaderBytecode, bc->BytecodeLength);
+            }
+            dumped = 1;
+            const D3D12_SHADER_BYTECODE *ps = pipeline->templates.shaders[MESA_SHADER_FRAGMENT].bc;
+            if (ps) {
+               D3D12_SHADER_BYTECODE *copy = (void *)((uint8_t *)stream_buf + ((const uint8_t *)ps - (const uint8_t *)pipeline->templates.stream_buf));
+               const D3D12_SHADER_BYTECODE kept = *copy;
+               copy->pShaderBytecode = NULL;
+               copy->BytecodeLength = 0;
+               ID3D12PipelineState *probe = NULL;
+               HRESULT without = ID3D12Device4_CreatePipelineState(device->dev, &stream_desc,
+                                                                   &IID_ID3D12PipelineState, (void**)(&probe));
+               nx_dzn_log("  without the pixel shader", without);
+               if (SUCCEEDED(without))
+                  ID3D12PipelineState_Release(probe);
+               *copy = kept;
+            }
+         }
       }
       '''
 one('ASSERTED HRESULT hres = ID3D12Device4_CreatePipelineState(', 'HRESULT hres = ID3D12Device4_CreatePipelineState(')
