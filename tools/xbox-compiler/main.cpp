@@ -1,6 +1,10 @@
 // Xbox: can the app run a compiler (Zig, as the Windows release uses) and the code it makes? Results on screen and in
 // LocalState\compiler.txt.
 // Xbox Dev Mode feasibility probe for the Recompia runtime. Reads no file contents.
+#include <mutex>
+#include <thread>
+#include <share.h>
+#include <winrt/Windows.System.Display.h>
 #include <vector>
 #include <string>
 #include <winrt/Windows.ApplicationModel.h>
@@ -28,6 +32,8 @@ using namespace winrt::Windows::UI::Core;
 static std::wstring g_report;
 
 static std::wstring g_local;
+static std::mutex g_lock;            // g_report and g_tail: written by the build thread, drawn by the view's
+static std::wstring g_tail;          // the running program's latest output
 
 static void line(const wchar_t* fmt, ...) {
     wchar_t buf[1024];
@@ -35,29 +41,49 @@ static void line(const wchar_t* fmt, ...) {
     va_start(ap, fmt);
     _vsnwprintf_s(buf, _TRUNCATE, fmt, ap);
     va_end(ap);
+    std::lock_guard<std::mutex> hold(g_lock);
     g_report += buf;
     g_report += L"\n";
-    FILE* f = nullptr;   // after every line: a crash must not lose what came before
-    if (!g_local.empty() && !_wfopen_s(&f, (g_local + L"\\compiler.txt").c_str(), L"w, ccs=UTF-8") && f) {
+    FILE* f = nullptr;
+    if (!_wfopen_s(&f, (g_local + L"\\compiler.txt").c_str(), L"w, ccs=UTF-8") && f) {
         fputws(g_report.c_str(), f);
         fclose(f);
     }
 }
 
-// A system function the app's import library may not have: looked up in the module that holds CloseHandle.
 template <class Fn> static Fn system_fn(const char* name) {
     MEMORY_BASIC_INFORMATION mbi{};
     VirtualQuery(reinterpret_cast<const void*>(&CloseHandle), &mbi, sizeof mbi);
     return reinterpret_cast<Fn>(GetProcAddress(static_cast<HMODULE>(mbi.AllocationBase), name));
 }
 
-// Runs a program from the package, its output into LocalState\out.txt; the first lines go on screen.
-static bool run(const wchar_t* what, const std::wstring& exe, const std::wstring& args) {
+// The last lines of the output file, for the screen.
+static void show_tail(const std::wstring& path, ULONGLONG seconds) {
+    FILE* f = _wfsopen(path.c_str(), L"rb", _SH_DENYNO);
+    if (!f) return;
+    _fseeki64(f, 0, SEEK_END);
+    const long long size = _ftelli64(f);
+    _fseeki64(f, size > 2400 ? size - 2400 : 0, SEEK_SET);
+    std::string text(2400, 0);
+    text.resize(fread(text.data(), 1, text.size(), f));
+    fclose(f);
+    size_t from = text.size();
+    for (int lines = 0; from > 0 && lines < 16; --from)
+        if (text[from - 1] == '\n') ++lines;
+    std::wstring shown = L"running for " + std::to_wstring(seconds / 60) + L" min " + std::to_wstring(seconds % 60) + L" s\n";
+    for (size_t i = from; i < text.size(); ++i)
+        if (text[i] != '\r') shown += static_cast<wchar_t>(static_cast<unsigned char>(text[i]));
+    std::lock_guard<std::mutex> hold(g_lock);
+    g_tail = shown;
+}
+
+// Runs a program from the package with no time limit, its output into LocalState\<log>.
+static bool run(const wchar_t* what, const std::wstring& exe, const std::wstring& args, const wchar_t* log_name) {
     using CreateProcessFn = BOOL(WINAPI*)(LPCWSTR, LPWSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL, DWORD, LPVOID,
                                           LPCWSTR, LPSTARTUPINFOW, LPPROCESS_INFORMATION);
     const auto create = system_fn<CreateProcessFn>("CreateProcessW");
     if (!create) { line(L"FAIL  %s: no CreateProcessW", what); return false; }
-    const std::wstring out = g_local + L"\\out.txt";
+    const std::wstring out = g_local + L"\\" + log_name;
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     CREATEFILE2_EXTENDED_PARAMETERS p{};
     p.dwSize = sizeof p;
@@ -71,94 +97,56 @@ static bool run(const wchar_t* what, const std::wstring& exe, const std::wstring
     PROCESS_INFORMATION pi{};
     std::wstring cmd = L"\"" + exe + L"\" " + args;
     const ULONGLONG start = GetTickCount64();
+    line(L"....  %s", what);
     const BOOL started = create(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, g_local.c_str(), &si, &pi);
     DWORD code = GetLastError();
     if (started) {
-        const DWORD waited = WaitForSingleObject(pi.hProcess, 10 * 60 * 1000);
+        while (WaitForSingleObject(pi.hProcess, 2000) == WAIT_TIMEOUT) show_tail(out, (GetTickCount64() - start) / 1000);
         code = 1;
         GetExitCodeProcess(pi.hProcess, &code);
-        if (waited != WAIT_OBJECT_0) line(L"      still running after 10 minutes");
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
     }
     CloseHandle(log);
-    line(L"%s  %s: %s 0x%08lX, %.1f s", started && code == 0 ? L"PASS" : L"FAIL", what, started ? L"exit" : L"did not start, error",
-         code, (GetTickCount64() - start) / 1000.0);
-    FILE* f = nullptr;
-    if (!_wfopen_s(&f, out.c_str(), L"r") && f) {
-        char text[400];
-        for (int i = 0; i < 8 && fgets(text, sizeof text, f); ++i) line(L"      %hs", std::string(text).substr(0, strcspn(text, "\r\n")).c_str());
-        fclose(f);
-    }
+    show_tail(out, (GetTickCount64() - start) / 1000);
+    line(L"%s  %s: %s 0x%08lX, %.0f s", started && code == 0 ? L"PASS" : L"FAIL", what,
+         started ? L"exit" : L"did not start, error", code, (GetTickCount64() - start) / 1000.0);
     return started && code == 0;
 }
 
-// Maps a DLL that imports nothing into memory the app makes executable (codeGeneration), and calls add(2, 3) in it.
-static void load_and_call(const std::wstring& path) {
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, path.c_str(), L"rb") || !f) { line(L"FAIL  no compiled DLL to load"); return; }
-    std::vector<unsigned char> file;
-    unsigned char chunk[4096];
-    for (size_t n; (n = fread(chunk, 1, sizeof chunk, f)) != 0;) file.insert(file.end(), chunk, chunk + n);
-    fclose(f);
-    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(file.data());
-    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(file.data() + dos->e_lfanew);
-    const auto& opt = nt->OptionalHeader;
-    auto* base = static_cast<unsigned char*>(VirtualAllocFromApp(nullptr, opt.SizeOfImage, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-    if (!base) { line(L"FAIL  memory for the code, error %lu", GetLastError()); return; }
-    memcpy(base, file.data(), opt.SizeOfHeaders);
-    const auto* sec = IMAGE_FIRST_SECTION(nt);
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i)
-        memcpy(base + sec[i].VirtualAddress, file.data() + sec[i].PointerToRawData, sec[i].SizeOfRawData);
-    const ptrdiff_t delta = base - reinterpret_cast<unsigned char*>(opt.ImageBase);
-    const auto& rel = opt.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
-    for (DWORD at = 0; at < rel.Size;) {
-        auto* block = reinterpret_cast<IMAGE_BASE_RELOCATION*>(base + rel.VirtualAddress + at);
-        if (!block->SizeOfBlock) break;
-        auto* entry = reinterpret_cast<WORD*>(block + 1);
-        for (DWORD i = 0; i < (block->SizeOfBlock - sizeof *block) / 2; ++i)
-            if ((entry[i] >> 12) == IMAGE_REL_BASED_DIR64)
-                *reinterpret_cast<ULONGLONG*>(base + block->VirtualAddress + (entry[i] & 0xFFF)) += delta;
-        at += block->SizeOfBlock;
+static std::wstring find_drive() {
+    for (wchar_t c = L'D'; c <= L'K'; ++c) {
+        const std::wstring dir = std::wstring(1, c) + L":\\recompia";
+        if (GetFileAttributesW((dir + L"\\exefs\\main").c_str()) != INVALID_FILE_ATTRIBUTES) return dir;
     }
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
-        ULONG old = 0;
-        if ((sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) &&
-            !VirtualProtectFromApp(base + sec[i].VirtualAddress, sec[i].Misc.VirtualSize, PAGE_EXECUTE_READ, &old)) {
-            line(L"FAIL  making the code executable, error %lu", GetLastError());
-            return;
-        }
-    }
-    FlushInstructionCache(GetCurrentProcess(), base, opt.SizeOfImage);
-    const auto* dir = reinterpret_cast<const IMAGE_EXPORT_DIRECTORY*>(base + opt.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress);
-    const auto* names = reinterpret_cast<const DWORD*>(base + dir->AddressOfNames);
-    for (DWORD i = 0; i < dir->NumberOfNames; ++i) {
-        if (strcmp(reinterpret_cast<const char*>(base + names[i]), "add")) continue;
-        const auto ordinal = reinterpret_cast<const WORD*>(base + dir->AddressOfNameOrdinals)[i];
-        auto add = reinterpret_cast<int (*)(int, int)>(base + reinterpret_cast<const DWORD*>(base + dir->AddressOfFunctions)[ordinal]);
-        const int got = add(2, 3);
-        line(L"%s  code compiled on this console ran: 2 + 3 = %d", got == 5 ? L"PASS" : L"FAIL", got);
-        return;
-    }
-    line(L"FAIL  the DLL has no add");
+    return L"";
 }
 
+// The Windows release's own build (pkp_build.py): translate the dump, compile it, make the libraries, link.
 static void run_tests() {
-    g_local = winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path();
+    winrt::init_apartment();
     const std::wstring package{winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path()};
-    const std::wstring zig = package + L"\\zig\\zig.exe";
-    line(L"Recompia compiler test 1");
-    SetEnvironmentVariableW(L"ZIG_LOCAL_CACHE_DIR", (g_local + L"\\zig-cache").c_str());
-    SetEnvironmentVariableW(L"ZIG_GLOBAL_CACHE_DIR", (g_local + L"\\zig-global").c_str());
-    if (!run(L"the compiler starts", zig, L"version")) return;
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, (g_local + L"\\test.c").c_str(), L"w") || !f) { line(L"FAIL  writing test.c"); return; }
-    fputs("__declspec(dllexport) int add(int a, int b) { return a + b; }\n"
-          "int _DllMainCRTStartup(void* h, unsigned r, void* p) { (void)h; (void)r; (void)p; return 1; }\n", f);
-    fclose(f);
-    if (run(L"it compiles a file", zig, L"cc -target x86_64-windows-gnu -shared -nostdlib -O2 test.c -o test.dll"))
-        load_and_call(g_local + L"\\test.dll");
-    line(L"done");
+    const std::wstring python = package + L"\\tools\\python\\python.exe";
+    line(L"Recompia on-console build (test 2). Leave this app open; it can take hours.");
+    const std::wstring temp = g_local + L"\\temp";
+    CreateDirectoryW(temp.c_str(), nullptr);
+    SetEnvironmentVariableW(L"TEMP", temp.c_str());
+    SetEnvironmentVariableW(L"TMP", temp.c_str());
+    if (!run(L"Python starts", python, L"-I -c \"import sys; print(sys.version)\"", L"python.txt")) return;
+    if (!run(L"Python starts workers", python,
+             L"-I -c \"import concurrent.futures as f; print(list(f.ProcessPoolExecutor(2).map(abs, [-1, -2])))\"", L"workers.txt"))
+        return;
+    const std::wstring drive = find_drive();
+    if (drive.empty()) { line(L"FAIL  no <USB>:\\recompia\\exefs\\main"); return; }
+    const std::wstring game = drive + L"\\xbuild";
+    CreateDirectoryW(game.c_str(), nullptr);
+    ULARGE_INTEGER free_bytes{};
+    if (GetDiskFreeSpaceExW(game.c_str(), &free_bytes, nullptr, nullptr))
+        line(L"      free on the USB drive: %llu GB", free_bytes.QuadPart >> 30);
+    run(L"the game build", python,
+        L"-I -u \"" + package + L"\\tools\\build\\pkp_build.py\" --exefs \"" + drive + L"\\exefs\" --game \"" + game +
+            L"\" --jobs 2 --keep",
+        L"build.txt");
 }
 
 struct View : implements<View, IFrameworkViewSource, IFrameworkView> {
@@ -172,14 +160,10 @@ struct View : implements<View, IFrameworkViewSource, IFrameworkView> {
     void Uninitialize() {}
 
     void Run() {
-        run_tests();
-        try {
-            std::wstring path{winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path()};
-            path += L"\\report.txt";
-            FILE* f = nullptr;
-            if (!_wfopen_s(&f, path.c_str(), L"w, ccs=UTF-8") && f) { fputws(g_report.c_str(), f); fclose(f); }
-        } catch (hresult_error const&) { line(L"could not write report.txt"); }
-
+        g_local = winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path();
+        winrt::Windows::System::Display::DisplayRequest awake;
+        awake.RequestActive();
+        std::thread([] { run_tests(); }).detach();
         com_ptr<ID3D11Device> d3d;
         check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                                         nullptr, 0, D3D11_SDK_VERSION, d3d.put(), nullptr, nullptr));
@@ -227,7 +211,12 @@ struct View : implements<View, IFrameworkViewSource, IFrameworkView> {
             window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
             dc->BeginDraw();
             dc->Clear(D2D1::ColorF(0.05f, 0.05f, 0.1f));
-            dc->DrawTextW(g_report.c_str(), static_cast<UINT32>(g_report.size()), font.get(),
+            std::wstring text;
+            {
+                std::lock_guard<std::mutex> hold(g_lock);
+                text = g_report + L"\n" + g_tail;
+            }
+            dc->DrawTextW(text.c_str(), static_cast<UINT32>(text.size()), font.get(),
                           D2D1::RectF(100, 60, 1820, 1040), white.get());
             check_hresult(dc->EndDraw());
             check_hresult(swap->Present(1, 0));

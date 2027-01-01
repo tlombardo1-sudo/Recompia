@@ -2,16 +2,19 @@ $ErrorActionPreference = 'Stop'
 $src = $PSScriptRoot
 New-Item -ItemType Directory -Force pkg/Assets, obj, out | Out-Null
 
-# Zig 0.17.0, the release's compiler, checked against ziglang.org's own index
-$zip = 'obj/zig.zip'
-$info = (Invoke-RestMethod https://ziglang.org/download/index.json).'0.17.0'.'x86_64-windows'
-Invoke-WebRequest $info.tarball -OutFile $zip
-if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $info.shasum) { throw 'the Zig download does not match its checksum' }
-Expand-Archive $zip obj/zig-unpacked
-$zig = (Get-ChildItem obj/zig-unpacked -Directory | Select-Object -First 1).FullName
-New-Item -ItemType Directory -Force pkg/zig | Out-Null
-Copy-Item "$zig/zig.exe", "$zig/LICENSE" pkg/zig/
-Copy-Item -Recurse "$zig/lib" pkg/zig/lib
+# The official Windows release of the same version: its Python, Zig, translator and build script.
+$zip = 'obj/release.zip'
+Invoke-WebRequest https://github.com/Dittobyte/Recompia/releases/download/v0.28.3/Recompia-0.28.3-windows-x64.zip -OutFile $zip
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '71a37b4a38a0950e18123b285ee51a86f1d4751b3f9be36caeac47b3e81ebc44') { throw 'the release download does not match its checksum' }
+Expand-Archive $zip obj/release
+$rel = 'obj/release/Recompia-0.28.3'
+New-Item -ItemType Directory -Force pkg/tools | Out-Null
+Copy-Item -Recurse "$rel/tools/python" pkg/tools/python
+Copy-Item -Recurse "$rel/tools/build" pkg/tools/build
+Remove-Item -Recurse -Force pkg/tools/build/pgo
+Copy-Item -Recurse "$rel/licenses" pkg/licenses
+Copy-Item "$src/sitecustomize.py" pkg/tools/python/
+Add-Content pkg/tools/python/python313._pth 'import site'
 
 cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /Fo:obj/ /Fe:pkg/probe.exe "$src/main.cpp" `
    /link /APPCONTAINER /SUBSYSTEM:WINDOWS WindowsApp.lib d3d11.lib d3d12.lib dxgi.lib d2d1.lib dwrite.lib
