@@ -89,12 +89,10 @@ struct View : winrt::implements<View, IFrameworkViewSource, IFrameworkView> {
             // with what its render targets hold ([nvn] shot_frames / trace_frame).
             CreateDirectoryW((local + L"\\shots").c_str(), nullptr);
             _putenv(("NXRT_NVN_SHOT_DIR=" + winrt::to_string(local + L"\\shots")).c_str());
-            _putenv("NXRT_NVN_SHOT_FRAMES=450,600:3600:300");
-            // Paint frames 300 to 599 (about five seconds) magenta on their way to the screen, to test that way.
-            _putenv("NXRT_NVN_TEST_FRAMES=300:599");
-            // Trace two later frames, with the render targets copied after some of their draws.
-            _putenv("NXRT_NVN_TRACE_FRAME=1800,2700");
-            _putenv("NXRT_NVN_TRACE_SNAP=1,10,50,150,400");
+            _putenv("NXRT_NVN_SHOT_FRAMES=600:3600:600");
+            // Trace one frame, early while there is memory to spare, with the render targets copied after each of its first draws.
+            _putenv("NXRT_NVN_TRACE_FRAME=900");
+            _putenv("NXRT_NVN_TRACE_SNAP=1,2,3,4,5,6");
             // The graphics driver's own notes (failed pipelines) beside the other logs.
             _wremove((local + L"\\dzn.log").c_str());
             _putenv(("NXRT_DZN_LOG=" + winrt::to_string(local + L"\\dzn.log")).c_str());
