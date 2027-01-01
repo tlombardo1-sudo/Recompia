@@ -40,9 +40,22 @@ def sub_in(name, pattern, repl):
         sys.exit(f'patch_diag: no match for {pattern} in {name}:\n{m.group(0)}')
     s = s[:m.start()] + body + s[m.end():]
 
-# The D3D12 call itself.
-sub_in('dzn_compute_pipeline_create', r'(ID3D12Device4_CreatePipelineState\(([^;]*?)\))\s*;',
-       lambda m: f'nx_cs_create_hr({m.group(1)}, device->dev);')
+# The D3D12 call itself: wrap the whole call, found by counting brackets (it sits inside FAILED(...)).
+def wrap_create():
+    global s
+    m = function('dzn_compute_pipeline_create')
+    start = s.find('ID3D12Device4_CreatePipelineState(', m.start(), m.end())
+    if start < 0:
+        sys.exit('patch_diag: no CreatePipelineState:\n' + m.group(0))
+    depth, i = 0, s.index('(', start)
+    while True:
+        depth += {'(': 1, ')': -1}.get(s[i], 0)
+        if not depth:
+            break
+        i += 1
+    s = s[:start] + 'nx_cs_create_hr(' + s[start:i + 1] + ', device->dev)' + s[i + 1:]
+
+wrap_create()
 # The validator.
 sub_in('dzn_pipeline_compile_shader', r'dxil_validate_module\(([^;{]*?),\s*(&\w+)\)',
        lambda m: f'nx_cs_validated(dxil_validate_module({m.group(1)}, {m.group(2)}), {m.group(2)})')
