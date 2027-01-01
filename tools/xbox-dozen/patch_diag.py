@@ -17,10 +17,10 @@ nx_cs_create_hr(HRESULT hr, ID3D12Device4 *dev)
 }
 
 static bool
-nx_cs_validated(bool ok, const char *err)
+nx_cs_validated(bool ok, char **err)
 {
    if (!ok)
-      snprintf(nx_cs_error, sizeof(nx_cs_error), "DXIL validation: %s", err ? err : "(no message)");
+      snprintf(nx_cs_error, sizeof(nx_cs_error), "DXIL validation: %s", *err ? *err : "(no message)");
    return ok;
 }
 
@@ -45,10 +45,10 @@ sub_in('dzn_compute_pipeline_create', r'(ID3D12Device4_CreatePipelineState\(([^;
        lambda m: f'nx_cs_create_hr({m.group(1)}, device->dev);')
 # The validator.
 sub_in('dzn_pipeline_compile_shader', r'dxil_validate_module\(([^;{]*?),\s*(&\w+)\)',
-       lambda m: f'nx_cs_validated(dxil_validate_module({m.group(1)}, {m.group(2)}), *({m.group(2)}))')
+       lambda m: f'nx_cs_validated(dxil_validate_module({m.group(1)}, {m.group(2)}), {m.group(2)})')
 # The translation itself: nir_to_dxil failing.
-sub_in('dzn_pipeline_compile_shader', r'(if \(!nir_to_dxil\([^{;]*\{)',
-       lambda m: m.group(1) + '\n      snprintf(nx_cs_error, sizeof(nx_cs_error), "nir_to_dxil failed");')
+sub_in('dzn_pipeline_compile_shader', r'(else \{\s*?\n)(\s*result = vk_error\(device, VK_ERROR_OUT_OF_HOST_MEMORY\);)',
+       lambda m: m.group(1) + '      snprintf(nx_cs_error, sizeof(nx_cs_error), "nir_to_dxil failed");\n' + m.group(2))
 
 # Helpers go after the last #include at the top of the file.
 first_static = re.search(r'^static ', s, re.M).start()
