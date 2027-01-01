@@ -64,7 +64,7 @@ foreach ($f in 'vulkan_dzn.dll', 'dxil.dll', 'vcruntime140_app.dll', 'vcruntime1
 # Refuse a driver from an older download (the zips all have the same name): the link time is in the DLL's header.
 $dll = [IO.File]::ReadAllBytes((Resolve-Path obj/driver/vulkan_dzn.dll).Path)
 $built = [DateTimeOffset]::FromUnixTimeSeconds([BitConverter]::ToUInt32($dll, [BitConverter]::ToInt32($dll, 0x3C) + 8)).UtcDateTime
-$needed = [DateTime]::new(2027, 1, 1, 6, 31, 0, [DateTimeKind]::Utc)   # the build that drops both WaveSize marks
+$needed = [DateTime]::new(2027, 1, 1, 6, 33, 0, [DateTimeKind]::Utc)   # the build with the shader and shadow map fixes
 Write-Host "graphics driver built $($built.ToString('u'))"
 if ($built -lt $needed) { throw "old graphics driver: $DozenAppx is from an earlier download. Delete it, download xbox-dozen again and retry." }
 Copy-Item "$sdk\dxcompiler.dll" $pkg   # the driver uses it only to word the shader validator's errors

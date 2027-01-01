@@ -35,6 +35,9 @@ if ($LASTEXITCODE) { throw 'patching the shader compiler failed' }
 python (Join-Path $PSScriptRoot 'patch_pso.py') (Join-Path $src 'src\microsoft\vulkan')
 if ($LASTEXITCODE) { throw 'patching the draw-time pipelines failed' }
 
+python (Join-Path $PSScriptRoot 'patch_depth.py') (Join-Path $src 'src\microsoft\vulkan\dzn_image.c')
+if ($LASTEXITCODE) { throw 'patching the depth images failed' }
+
 $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
 $vcvars = Join-Path $vsRoot 'VC\Auxiliary\Build\vcvarsall.bat'
 foreach ($line in (& cmd.exe /c "`"$vcvars`" x64 >nul && set")) {
