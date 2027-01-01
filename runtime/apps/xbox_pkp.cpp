@@ -85,6 +85,12 @@ struct View : winrt::implements<View, IFrameworkViewSource, IFrameworkView> {
             _putenv("NXRT_DIAG_SOAK_INTERVAL_S=0.5");
             // The smallest shader preload (the runtime keeps at least 64 MiB), as the Android build asks for on low memory.
             _putenv("NXRT_NVN_SHADER_PRELOAD_MB=0");
+            // Diagnostic: save the presented picture as a PNG now and then (LocalState\\shots), and log every draw of one frame
+            // with what its render targets hold ([nvn] shot_frames / trace_frame).
+            CreateDirectoryW((local + L"\\shots").c_str(), nullptr);
+            _putenv(("NXRT_NVN_SHOT_DIR=" + winrt::to_string(local + L"\\shots")).c_str());
+            _putenv("NXRT_NVN_SHOT_FRAMES=600:3600:300");
+            _putenv("NXRT_NVN_TRACE_FRAME=1200");
             std::string args[] = {"pkp", "--game", winrt::to_string(game), "--log", winrt::to_string(local + L"\\pkp.log"), "--window"};
             char* argv[] = {args[0].data(), args[1].data(), args[2].data(), args[3].data(), args[4].data(), args[5].data(), nullptr};
             const int code = pkp_stub_main(6, argv);
