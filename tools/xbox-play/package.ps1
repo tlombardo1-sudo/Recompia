@@ -26,7 +26,7 @@ Copy-Item "$BuildDir/nxrt_xbox_play.map" "$pkg/probe.map"   # crash reports name
 Copy-Item runtime/assets/fonts/DejaVuSans.ttf "$pkg/fonts/"
 Copy-Item runtime/assets/prompts/prompt_icons.pak "$pkg/prompts/"
 Copy-Item tools/textures/build/release/astcdec-*-shared.dll $pkg -ErrorAction SilentlyContinue
-(Get-Content tools/xbox-probe/AppxManifest.xml -Raw) -replace 'Version="1\.0\.\d+\.0"', 'Version="1.0.0.0"' -replace 'Name="RecompiaProbe"', 'Name="RecompiaPlay"' -replace 'Recompia Probe', 'Recompia Play' | Set-Content "$pkg/AppxManifest.xml"
+(Get-Content tools/xbox-probe/AppxManifest.xml -Raw) -replace 'Version="1\.0\.\d+\.0"', 'Version="1.0.1.0"' -replace 'Name="RecompiaProbe"', 'Name="RecompiaPlay"' -replace 'Recompia Probe', 'Recompia Play' | Set-Content "$pkg/AppxManifest.xml"
 Run "$sdk\makeappx.exe" @('pack', '/o', '/d', $pkg, '/p', "$out/RecompiaPlay.appx")
 $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=RecompiaProbe' -KeyUsage DigitalSignature `
     -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
