@@ -61,13 +61,14 @@ New-Item -ItemType Directory -Force "$pkg/Assets", "$pkg/fonts", "$pkg/prompts",
 $sdk = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe" | Sort-Object FullName | Select-Object -Last 1).DirectoryName
 Run "$sdk\makeappx.exe" @('unpack', '/o', '/p', $DozenAppx, '/d', 'obj/driver')
 foreach ($f in 'vulkan_dzn.dll', 'dxil.dll', 'vcruntime140_app.dll', 'vcruntime140_1_app.dll') { Copy-Item "obj/driver/$f" $pkg }
+Copy-Item "$sdk\dxcompiler.dll" $pkg   # the driver uses it only to word the shader validator's errors
 Copy-Item obj/driver/Assets/* "$pkg/Assets/"
 Copy-Item "$BuildDir/nxrt_xbox_pkp.exe" "$pkg/probe.exe"   # the name the manifest starts
 Copy-Item "$BuildDir/nxrt_xbox_pkp.map" "$pkg/probe.map"   # crash reports name host functions from it
 Copy-Item runtime/assets/fonts/DejaVuSans.ttf "$pkg/fonts/"
 Copy-Item runtime/assets/prompts/prompt_icons.pak "$pkg/prompts/"
 Copy-Item tools/textures/build/release/astcdec-*-shared.dll $pkg -ErrorAction SilentlyContinue
-(Get-Content tools/xbox-probe/AppxManifest.xml -Raw) -replace 'Version="1\.0\.\d+\.0"', 'Version="1.0.109.0"' | Set-Content "$pkg/AppxManifest.xml"
+(Get-Content tools/xbox-probe/AppxManifest.xml -Raw) -replace 'Version="1\.0\.\d+\.0"', 'Version="1.0.110.0"' | Set-Content "$pkg/AppxManifest.xml"
 Run "$sdk\makeappx.exe" @('pack', '/o', '/d', $pkg, '/p', "$out/RecompiaGame.appx")
 $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=RecompiaProbe' -KeyUsage DigitalSignature `
     -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
