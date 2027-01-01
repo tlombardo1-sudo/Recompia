@@ -127,7 +127,7 @@ static void run_tests() {
     winrt::init_apartment();
     const std::wstring package{winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path()};
     const std::wstring python = package + L"\\tools\\python\\python.exe";
-    line(L"Recompia on-console build (test 2). Leave this app open; it can take hours.");
+    line(L"Recompia on-console build (step 3: pkp.dll). Leave this app open; it can take hours.");
     const std::wstring temp = g_local + L"\\temp";
     CreateDirectoryW(temp.c_str(), nullptr);
     SetEnvironmentVariableW(L"TEMP", temp.c_str());
@@ -144,9 +144,7 @@ static void run_tests() {
     if (GetDiskFreeSpaceExW(game.c_str(), &free_bytes, nullptr, nullptr))
         line(L"      free on the USB drive: %llu GB", free_bytes.QuadPart >> 30);
     run(L"the game build", python,
-        L"-I -u \"" + package + L"\\tools\\build\\pkp_build.py\" --exefs \"" + drive + L"\\exefs\" --game \"" + game +
-            L"\" --jobs 2 --keep",
-        L"build.txt");
+        L"-I -u \"" + package + L"\\tools\\link_xbox.py\" \"" + drive + L"\" \"" + game + L"\"", L"build.txt");
 }
 
 struct View : implements<View, IFrameworkViewSource, IFrameworkView> {

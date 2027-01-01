@@ -14,6 +14,7 @@ Copy-Item -Recurse "$rel/tools/build" pkg/tools/build
 Remove-Item -Recurse -Force pkg/tools/build/pgo
 Copy-Item -Recurse "$rel/licenses" pkg/licenses
 Copy-Item "$src/sitecustomize.py" pkg/tools/python/
+Copy-Item "$src/link_xbox.py" pkg/tools/
 Add-Content pkg/tools/python/python313._pth 'import site'
 
 cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /Fo:obj/ /Fe:pkg/probe.exe "$src/main.cpp" `
