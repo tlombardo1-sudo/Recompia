@@ -595,6 +595,73 @@ bool is_mapped(uint64_t addr, uint64_t size) {
 // ---------------------------------------------------------------------------------------------------------------------
 // heap section
 
+#if defined(NXRT_UWP)
+// Xbox: the app may commit 5120 MiB, but pages of a file mapping are not counted in it. About 1 GiB can be mapped (measured with
+// tools/xbox-memtest), so one part of the private heap, [memory] heap_file_offset_mb on, is a view of [memory] heap_file. The default
+// offset lies in the game's large graphics pool. Anything that fails leaves the heap as it was: all private memory.
+uint64_t g_file_first = 0, g_file_end = 0;   // heap offsets backed by the file
+
+void back_with_file(uint64_t heap_size) {
+    g_file_first = g_file_end = 0;
+    const std::string path = nxrt::config_get_str("memory", "heap_file", "");
+    if (path.empty()) return;
+    const uint64_t first = static_cast<uint64_t>(nxrt::config_get_int("memory", "heap_file_offset_mb", 3712)) << 20;
+    wchar_t wide[1024];
+    if (!MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, wide, 1024)) return;
+    CREATEFILE2_EXTENDED_PARAMETERS ex{};
+    ex.dwSize = sizeof ex;
+    ex.dwFileAttributes = FILE_ATTRIBUTE_NORMAL;
+    ex.dwFileFlags = FILE_FLAG_DELETE_ON_CLOSE;
+    const HANDLE file = CreateFile2(wide, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_DELETE, CREATE_ALWAYS, &ex);
+    if (file == INVALID_HANDLE_VALUE) {
+        NXLOG_W(kTag, "heap file: cannot create it, error %lu", GetLastError());
+        return;
+    }
+    for (uint64_t mib = 1024; mib >= 256; mib -= 128) {
+        const uint64_t len = mib << 20;
+        if (first + len >= heap_size) continue;
+        const HANDLE map = CreateFileMappingFromApp(file, nullptr, PAGE_READWRITE, len, nullptr);
+        if (!map) {
+            NXLOG_W(kTag, "heap file: mapping %llu MiB failed, error %lu", static_cast<unsigned long long>(mib), GetLastError());
+            continue;
+        }
+        // The reservation becomes three placeholders: private before, the view, private after.
+        VirtualFree(reinterpret_cast<void*>(kHeapBase), 0, MEM_RELEASE);
+        char* const base = reinterpret_cast<char*>(kHeapBase);
+        const HANDLE me = GetCurrentProcess();
+        bool ok = VirtualAlloc2FromApp(me, base, static_cast<SIZE_T>(heap_size), MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0) == base;
+        ok = ok && VirtualFree(base, static_cast<SIZE_T>(first), MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
+        ok = ok && VirtualFree(base + first, static_cast<SIZE_T>(len), MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER);
+        ok = ok && VirtualAlloc2FromApp(me, base, static_cast<SIZE_T>(first), MEM_RESERVE | MEM_REPLACE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
+        ok = ok && MapViewOfFile3FromApp(map, me, base + first, 0, static_cast<SIZE_T>(len), MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0);
+        ok = ok && VirtualAlloc2FromApp(me, base + first + len, static_cast<SIZE_T>(heap_size - first - len), MEM_RESERVE | MEM_REPLACE_PLACEHOLDER,
+                                        PAGE_NOACCESS, nullptr, 0);
+        const DWORD error = GetLastError();
+        CloseHandle(map);   // the view keeps the mapping
+        if (ok) {
+            g_file_first = first;
+            g_file_end = first + len;
+            lazy::split_at(kHeapBase + first, kHeapBase + first + len);
+            lazy::set_host(first / kPage, (first + len) / kPage);   // never committed lazily
+            NXLOG_I(kTag, "heap file: %llu MiB of the heap, from offset %llu MiB, is a file (not counted in the app's memory)",
+                    static_cast<unsigned long long>(mib), static_cast<unsigned long long>(first >> 20));
+            return;
+        }
+        NXLOG_W(kTag, "heap file: %llu MiB could not be placed, error %lu", static_cast<unsigned long long>(mib), error);
+        // put the plain reservation back
+        UnmapViewOfFile(base + first);
+        VirtualFree(base, 0, MEM_RELEASE);
+        VirtualFree(base + first, 0, MEM_RELEASE);
+        VirtualFree(base + first + len, 0, MEM_RELEASE);
+        if (VirtualAlloc(base, static_cast<SIZE_T>(heap_size), MEM_RESERVE, PAGE_NOACCESS) != base) {
+            NXLOG_E(kTag, "heap file: the heap reservation was lost, error %lu", GetLastError());
+            break;
+        }
+    }
+    CloseHandle(file);
+}
+#endif
+
 bool heap_create(uint64_t reserve_bytes) {
     if (!initialised() && !init()) return false;
     std::lock_guard lk(g_heap_mu);
@@ -632,6 +699,9 @@ bool heap_create(uint64_t reserve_bytes) {
         NXLOG_I(kTag, "heap: private memory of %llu MiB at %llx, no section (%s): no alias views, pools import at their own address",
                 static_cast<unsigned long long>(size >> 20), static_cast<unsigned long long>(kHeapBase), linux_kernel ? "Linux" : "[memory] heap_section = 0");
         lazy::start(kHeapBase, size / kPage);   // [memory] lazy_commit works on private memory too (the Xbox build)
+#if defined(NXRT_UWP)
+        back_with_file(size);
+#endif
         return true;
     }
     HANDLE sec = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_RESERVE,
@@ -713,6 +783,23 @@ bool heap_commit(uint64_t offset, uint64_t size) {
     const uint64_t end = align_up(offset + size, kPage);
     const ww::OsWriteScope wws(reinterpret_cast<void*>(kHeapBase + start), end - start);   // MEM_COMMIT makes committed pages read-write again
     auto host_commit = [&](uint64_t a, uint64_t b) {   // section offsets [a, b)
+#if defined(NXRT_UWP)
+        // the part backed by a file is committed already: only its protection changes
+        const uint64_t f0 = std::max(a, g_file_first), f1 = std::min(b, g_file_end);
+        if (f0 < f1) {
+            DWORD was = 0;
+            if (!VirtualProtect(reinterpret_cast<void*>(kHeapBase + f0), static_cast<SIZE_T>(f1 - f0), PAGE_READWRITE, &was)) {
+                g_heap_commit_error = GetLastError();
+                return false;
+            }
+            auto plain = [&](uint64_t x, uint64_t y) {
+                return x >= y || VirtualAlloc(reinterpret_cast<void*>(kHeapBase + x), static_cast<SIZE_T>(y - x), MEM_COMMIT, PAGE_READWRITE);
+            };
+            if (plain(a, f0) && plain(f1, b)) return true;
+            g_heap_commit_error = GetLastError();
+            return false;
+        }
+#endif
         if (VirtualAlloc(reinterpret_cast<void*>(kHeapBase + a), static_cast<SIZE_T>(b - a), MEM_COMMIT, PAGE_READWRITE)) return true;
         DWORD e = GetLastError();
         g_heap_commit_error = e;
@@ -780,7 +867,7 @@ bool heap_decommit(uint64_t offset, uint64_t size) {
         uint64_t run = p;
         while (run < end / kPage && bit_test(run)) run++;
         DWORD old = 0;
-        if (!VirtualProtect(reinterpret_cast<void*>(kHeapBase + p * kPage), static_cast<SIZE_T>((run - p) * kPage),
+        if (!lazy::protect(reinterpret_cast<void*>(kHeapBase + p * kPage), static_cast<SIZE_T>((run - p) * kPage),
                             PAGE_NOACCESS, &old)) {
             DWORD e = GetLastError();
             NXLOG_E(kTag, "heap_decommit [%llx, +%llx): VirtualProtect failed, error %lu",

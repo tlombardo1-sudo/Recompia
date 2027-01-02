@@ -27,6 +27,7 @@ namespace {
 constexpr const char* kTag = "mem";
 constexpr uint64_t kBlockPages = kAllocGranularity / kPage;   // a fault commits its 64 KiB block (16 pages): fewer faults, same charge order
 
+std::atomic<uint64_t> g_split_first{0}, g_split_end{0};
 std::atomic<bool> g_on{false};
 uint64_t g_base = 0, g_pages = 0;                           // set once before g_on
 std::unique_ptr<std::atomic<uint64_t>[]> g_lazy, g_host;    // one bit per page: committed for the guest only / committed for real
@@ -142,6 +143,29 @@ void stop() {
     g_host.reset();
     g_pages = 0;
     g_pending.store(0);
+}
+
+void split_at(uint64_t first, uint64_t end) {
+    g_split_first.store(first);
+    g_split_end.store(end);
+}
+
+bool protect(void* at, size_t bytes, DWORD prot, DWORD* was) {
+    uint64_t a = reinterpret_cast<uint64_t>(at);
+    const uint64_t end = a + bytes, cuts[] = {g_split_first.load(std::memory_order_relaxed), g_split_end.load(std::memory_order_relaxed)};
+    bool ok = true, first = true;
+    for (const uint64_t cut : cuts) {
+        if (cut <= a || cut >= end) continue;
+        DWORD old = 0;
+        ok = VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(cut - a), prot, &old) != 0 && ok;
+        if (first && was) *was = old;
+        first = false;
+        a = cut;
+    }
+    DWORD old = 0;
+    ok = VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(end - a), prot, &old) != 0 && ok;
+    if (first && was) *was = old;
+    return ok;
 }
 
 bool on() { return g_on.load(std::memory_order_acquire); }

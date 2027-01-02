@@ -12,7 +12,15 @@
 // commit the range first (materialize). Alias views (heap_alias) and private views commit their range when they are made, so a fault is
 // only ever taken in the primary view.
 #pragma once
+#include <cstddef>
 #include <cstdint>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 namespace nxrt::mem::lazy {
 
@@ -39,5 +47,10 @@ uint64_t untouched(const void* p, uint64_t n);
 bool materialize_pages(uint64_t p0, uint64_t p1);
 // The same for any address range: only the part in the heap's primary view counts. Any thread; cheap when lazy commit is off.
 void materialize(const void* p, uint64_t n);
+
+// The heap may be several reservations side by side (a part of it backed by a file, memory.cpp), and VirtualProtect cannot cross from
+// one to the next: protect() is VirtualProtect split at the two addresses split_at gave (0, 0: none). Any thread, fault handlers too.
+void split_at(uint64_t first, uint64_t end);
+bool protect(void* at, size_t bytes, DWORD prot, DWORD* was);
 
 }  // namespace nxrt::mem::lazy

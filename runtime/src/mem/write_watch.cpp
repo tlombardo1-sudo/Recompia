@@ -223,11 +223,11 @@ bool release_page(Region* r, uint64_t page) {
     if (old & b) {
         bool ok = true;
         DWORD was = 0;
-        if (!VirtualProtect(reinterpret_cast<void*>(addr), len, PAGE_READWRITE, &was)) {
+        if (!nxrt::mem::lazy::protect(reinterpret_cast<void*>(addr), len, PAGE_READWRITE, &was)) {
             ok = false;
         } else if ((was & 0xff) != PAGE_READONLY) {    // somebody else set this protection: give it back and let the fault through
             DWORD tmp = 0;
-            VirtualProtect(reinterpret_cast<void*>(addr), len, was, &tmp);
+            nxrt::mem::lazy::protect(reinterpret_cast<void*>(addr), len, was, &tmp);
             ok = false;
         }
         rel.fetch_sub(1, std::memory_order_seq_cst);
@@ -286,7 +286,7 @@ void unguard_locked(Region* r, uint64_t first, uint64_t count) {
         while (q < first + count && test(r->guard.get(), q)) ++q;
         // protection first, then the bit: a fault that finds the bit clear must find the page accessible (the read path takes no lock)
         DWORD was = 0;
-        VirtualProtect(reinterpret_cast<void*>(r->base + p * kPage), static_cast<SIZE_T>((q - p) * kPage), PAGE_READONLY, &was);
+        nxrt::mem::lazy::protect(reinterpret_cast<void*>(r->base + p * kPage), static_cast<SIZE_T>((q - p) * kPage), PAGE_READONLY, &was);
         set_bits(r->guard.get(), p, q - p, false);
         p = q;
     }
@@ -489,7 +489,7 @@ void region_destroy(Region* r) {
         set_bits(r->prot.get(), p, q - p, false);
         set_bits(r->guard.get(), p, q - p, false);
         DWORD was = 0;
-        VirtualProtect(reinterpret_cast<void*>(r->base + p * kPage), static_cast<SIZE_T>((q - p) * kPage), PAGE_READWRITE, &was);
+        nxrt::mem::lazy::protect(reinterpret_cast<void*>(r->base + p * kPage), static_cast<SIZE_T>((q - p) * kPage), PAGE_READWRITE, &was);
         p = q;
     }
     }
@@ -530,7 +530,7 @@ bool arm(Region* r, uint64_t first, uint64_t count) {
     set_bits(r->prot.get(), first, count, true);
     set_bits(r->valid.get(), first, count, true);
     DWORD was = 0;
-    if (!VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_READONLY, &was)) {
+    if (!nxrt::mem::lazy::protect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_READONLY, &was)) {
         set_bits(r->valid.get(), first, count, false);
         set_bits(r->prot.get(), first, count, false);
         return false;
@@ -562,7 +562,7 @@ uint64_t owner_write_begin(Region* r, uint64_t first, uint64_t count) {
     while (n < count && test(r->valid.get(), first + n) && test(r->prot.get(), first + n) && !test(r->guard.get(), first + n)) ++n;
     if (!n) return 0;
     DWORD was = 0;
-    if (!VirtualProtect(reinterpret_cast<void*>(r->base + first * kPage), static_cast<SIZE_T>(n * kPage), PAGE_READWRITE, &was)) return 0;
+    if (!nxrt::mem::lazy::protect(reinterpret_cast<void*>(r->base + first * kPage), static_cast<SIZE_T>(n * kPage), PAGE_READWRITE, &was)) return 0;
     set_bits(r->valid.get(), first, n, false);
     set_bits(r->prot.get(), first, n, false);
     return n;
@@ -587,8 +587,8 @@ bool guard(Region* r, uint64_t first, uint64_t count) {
     if (os_write_overlaps(a, a + n)) return false;
     set_bits(r->guard.get(), first, count, true);
     DWORD was = 0;
-    if (!VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_NOACCESS, &was)) {
-        VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_READONLY, &was);
+    if (!nxrt::mem::lazy::protect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_NOACCESS, &was)) {
+        nxrt::mem::lazy::protect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_READONLY, &was);
         set_bits(r->guard.get(), first, count, false);
         return false;
     }
@@ -745,7 +745,7 @@ void forget(uint64_t addr, uint64_t size, bool ban) {
         for (uint64_t q = first; q < first + count; ++q)           // guarded pages: read-only first (the owner's newer copy is dropped)
             if (test(r->guard.get(), q)) {              // protection first, then the bit (see unguard_locked)
                 DWORD was = 0;
-                VirtualProtect(reinterpret_cast<void*>(r->base + q * kPage), kPage, PAGE_READONLY, &was);
+                nxrt::mem::lazy::protect(reinterpret_cast<void*>(r->base + q * kPage), kPage, PAGE_READONLY, &was);
                 r->guard[q >> 6].fetch_and(~bit(q), std::memory_order_acq_rel);
             }
         for (uint64_t q = first; q < first + count; ++q)           // armed pages go back to read-write (the caller may then set its own)
