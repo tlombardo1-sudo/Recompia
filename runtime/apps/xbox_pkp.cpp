@@ -54,6 +54,65 @@ std::wstring find_game(const std::wstring& local) {
     return L"";
 }
 
+// Diagnostic: when commit runs low, write what the game's heap holds to LocalState\\heap.txt: how much of it is all
+// zeros and how far a sample of it compresses. Says whether idle memory could be given back or held compressed.
+bool copy_chunk(void* to, const void* from, size_t n) {
+    __try {
+        std::memcpy(to, from, n);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+void scan_heap(const std::wstring& path, unsigned long long left_mib, ZSTD_CCtx* ctx, std::vector<char>& in, std::vector<char>& out) {
+    const char* const base = reinterpret_cast<const char*>(0x7800000000ull);
+    const char* const end = base + (9216ull << 20);
+    unsigned long long committed = 0, zero = 0, sampled = 0, packed = 0, n = 0;
+    for (const char* p = base; p < end;) {
+        MEMORY_BASIC_INFORMATION m{};
+        if (!VirtualQuery(p, &m, sizeof m)) break;
+        const char* stop = std::min(end, static_cast<const char*>(m.BaseAddress) + m.RegionSize);
+        const bool readable = m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+        for (; readable && p + in.size() <= stop; p += in.size()) {
+            if (!copy_chunk(in.data(), p, in.size())) continue;
+            committed += in.size();
+            if (in[0] == 0 && std::memcmp(in.data(), in.data() + 1, in.size() - 1) == 0) {
+                zero += in.size();
+            } else if (n++ % 8 == 0) {
+                const size_t c = ZSTD_compressCCtx(ctx, out.data(), out.size(), in.data(), in.size(), 1);
+                sampled += in.size();
+                packed += ZSTD_isError(c) ? in.size() : c;
+            }
+        }
+        p = stop;
+    }
+    FILE* f = nullptr;
+    if (!_wfopen_s(&f, path.c_str(), L"a") && f) {
+        std::fwprintf(f, L"commit left %llu MiB: heap committed %llu MiB, all zero %llu MiB, sample of the rest %llu MiB compresses to %llu MiB\n",
+                      left_mib, committed >> 20, zero >> 20, sampled >> 20, packed >> 20);
+        std::fclose(f);
+    }
+}
+
+void watch_heap(std::wstring path) {
+    // Everything is allocated now, while there is memory.
+    std::vector<char> in(64 * 1024), out(ZSTD_compressBound(64 * 1024));
+    ZSTD_CCtx* ctx = ZSTD_createCCtx();
+    if (!ctx) return;
+    ZSTD_compressCCtx(ctx, out.data(), out.size(), in.data(), in.size(), 1);
+    const unsigned long long marks[] = {1536, 768, 320};
+    for (size_t next = 0; next < 3;) {
+        Sleep(200);
+        MEMORYSTATUSEX ms{};
+        ms.dwLength = sizeof ms;
+        if (!GlobalMemoryStatusEx(&ms)) continue;
+        const unsigned long long left = ms.ullAvailPageFile >> 20;
+        if (left >= marks[next]) continue;
+        scan_heap(path, left, ctx, in, out);
+        ++next;
+    }
+    ZSTD_freeCCtx(ctx);
+}
+
 struct View : winrt::implements<View, IFrameworkViewSource, IFrameworkView> {
     IFrameworkView CreateView() { return *this; }
     void Initialize(CoreApplicationView const& v) {
@@ -116,65 +175,6 @@ struct View : winrt::implements<View, IFrameworkViewSource, IFrameworkView> {
         for (;;) CoreWindow::GetForCurrentThread().Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessOneAndAllPending);
     }
 };
-
-// Diagnostic: when commit runs low, write what the game's heap holds to LocalState\\heap.txt: how much of it is all
-// zeros and how far a sample of it compresses. Says whether idle memory could be given back or held compressed.
-bool copy_chunk(void* to, const void* from, size_t n) {
-    __try {
-        std::memcpy(to, from, n);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-}
-
-void scan_heap(const std::wstring& path, unsigned long long left_mib, ZSTD_CCtx* ctx, std::vector<char>& in, std::vector<char>& out) {
-    const char* const base = reinterpret_cast<const char*>(0x7800000000ull);
-    const char* const end = base + (9216ull << 20);
-    unsigned long long committed = 0, zero = 0, sampled = 0, packed = 0, n = 0;
-    for (const char* p = base; p < end;) {
-        MEMORY_BASIC_INFORMATION m{};
-        if (!VirtualQuery(p, &m, sizeof m)) break;
-        const char* stop = std::min(end, static_cast<const char*>(m.BaseAddress) + m.RegionSize);
-        const bool readable = m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD));
-        for (; readable && p + in.size() <= stop; p += in.size()) {
-            if (!copy_chunk(in.data(), p, in.size())) continue;
-            committed += in.size();
-            if (in[0] == 0 && std::memcmp(in.data(), in.data() + 1, in.size() - 1) == 0) {
-                zero += in.size();
-            } else if (n++ % 8 == 0) {
-                const size_t c = ZSTD_compressCCtx(ctx, out.data(), out.size(), in.data(), in.size(), 1);
-                sampled += in.size();
-                packed += ZSTD_isError(c) ? in.size() : c;
-            }
-        }
-        p = stop;
-    }
-    FILE* f = nullptr;
-    if (!_wfopen_s(&f, path.c_str(), L"a") && f) {
-        std::fwprintf(f, L"commit left %llu MiB: heap committed %llu MiB, all zero %llu MiB, sample of the rest %llu MiB compresses to %llu MiB\n",
-                      left_mib, committed >> 20, zero >> 20, sampled >> 20, packed >> 20);
-        std::fclose(f);
-    }
-}
-
-void watch_heap(std::wstring path) {
-    // Everything is allocated now, while there is memory.
-    std::vector<char> in(64 * 1024), out(ZSTD_compressBound(64 * 1024));
-    ZSTD_CCtx* ctx = ZSTD_createCCtx();
-    if (!ctx) return;
-    ZSTD_compressCCtx(ctx, out.data(), out.size(), in.data(), in.size(), 1);
-    const unsigned long long marks[] = {1536, 768, 320};
-    for (size_t next = 0; next < 3;) {
-        Sleep(200);
-        MEMORYSTATUSEX ms{};
-        ms.dwLength = sizeof ms;
-        if (!GlobalMemoryStatusEx(&ms)) continue;
-        const unsigned long long left = ms.ullAvailPageFile >> 20;
-        if (left >= marks[next]) continue;
-        scan_heap(path, left, ctx, in, out);
-        ++next;
-    }
-    ZSTD_freeCCtx(ctx);
-}
 
 }  // namespace
 
