@@ -101,7 +101,6 @@ void watch_heap(std::wstring path) {
     if (!ctx) return;
     ZSTD_compressCCtx(ctx, out.data(), out.size(), in.data(), in.size(), 1);
     const unsigned long long marks[] = {1536, 768, 320};
-    ULONGLONG last_release = 0;
     for (size_t next = 0;;) {
         Sleep(200);
         MEMORYSTATUSEX ms{};
@@ -111,16 +110,6 @@ void watch_heap(std::wstring path) {
         if (next < 3 && left < marks[next]) {
             scan_heap(path, left, ctx, in, out);
             ++next;
-        }
-        // Short of memory: give back heap pages that hold only zeros (every few seconds: a page must be zero twice).
-        if (left < 2048 && GetTickCount64() - last_release >= 3000) {
-            const unsigned long long given = nxrt::mem::release_zero_pages() >> 20;
-            last_release = GetTickCount64();
-            FILE* f = nullptr;
-            if (given && !_wfopen_s(&f, path.c_str(), L"a") && f) {
-                std::fwprintf(f, L"commit left %llu MiB: gave back %llu MiB of zero pages\n", left, given);
-                std::fclose(f);
-            }
         }
     }
 }
