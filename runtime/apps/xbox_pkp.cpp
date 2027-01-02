@@ -3,6 +3,7 @@
 // (game-build/src/pkp_stub.cpp with main renamed to pkp_stub_main, into pkp_main.cpp) on the view's thread.
 // Notes go to LocalState\xbox.txt, the runtime's log to LocalState\pkp.log.
 #if defined(NXRT_UWP)
+#include "nxrt/memory.h"
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.ApplicationModel.Core.h>
 #include <winrt/Windows.Storage.h>
@@ -100,17 +101,28 @@ void watch_heap(std::wstring path) {
     if (!ctx) return;
     ZSTD_compressCCtx(ctx, out.data(), out.size(), in.data(), in.size(), 1);
     const unsigned long long marks[] = {1536, 768, 320};
-    for (size_t next = 0; next < 3;) {
+    ULONGLONG last_release = 0;
+    for (size_t next = 0;;) {
         Sleep(200);
         MEMORYSTATUSEX ms{};
         ms.dwLength = sizeof ms;
         if (!GlobalMemoryStatusEx(&ms)) continue;
         const unsigned long long left = ms.ullAvailPageFile >> 20;
-        if (left >= marks[next]) continue;
-        scan_heap(path, left, ctx, in, out);
-        ++next;
+        if (next < 3 && left < marks[next]) {
+            scan_heap(path, left, ctx, in, out);
+            ++next;
+        }
+        // Short of memory: give back heap pages that hold only zeros (every few seconds: a page must be zero twice).
+        if (left < 2048 && GetTickCount64() - last_release >= 3000) {
+            const unsigned long long given = nxrt::mem::release_zero_pages() >> 20;
+            last_release = GetTickCount64();
+            FILE* f = nullptr;
+            if (given && !_wfopen_s(&f, path.c_str(), L"a") && f) {
+                std::fwprintf(f, L"commit left %llu MiB: gave back %llu MiB of zero pages\n", left, given);
+                std::fclose(f);
+            }
+        }
     }
-    ZSTD_freeCCtx(ctx);
 }
 
 struct View : winrt::implements<View, IFrameworkViewSource, IFrameworkView> {

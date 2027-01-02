@@ -202,6 +202,46 @@ uint64_t forget(uint64_t p0, uint64_t p1) {
     return n;
 }
 
+bool release_if_zero(uint64_t p0, uint64_t p1, bool (*busy)()) {
+#if defined(_WIN32)
+    if (!on() || p1 > g_pages || p0 >= p1) return false;
+    std::lock_guard lk(g_mu);   // fault handlers and materialize() wait here until the pages are settled
+    if (busy()) return false;
+    for (uint64_t p = p0; p < p1; ++p)
+        if (test(g_lazy, p) || !test(g_host, p)) return false;
+    void* const at = reinterpret_cast<void*>(g_base + p0 * kPage);
+    const SIZE_T bytes = static_cast<SIZE_T>((p1 - p0) * kPage);
+    DWORD was = 0;
+    if (!protect(at, bytes, PAGE_READONLY, &was)) return false;
+    bool zero = (was & 0xff) == PAGE_READWRITE;
+    const uint64_t* w = static_cast<const uint64_t*>(at);
+    for (SIZE_T i = 0; zero && i < bytes / sizeof *w; ++i) zero = w[i] == 0;
+    if (zero) {
+        // marked lazy before the pages go, so that an access that faults finds them lazy once it gets the lock
+        for (uint64_t p = p0; p < p1; ++p) {
+            g_lazy[p >> 6].fetch_or(bit(p), std::memory_order_acq_rel);
+            g_host[p >> 6].fetch_and(~bit(p), std::memory_order_acq_rel);
+        }
+        if (VirtualFree(at, bytes, MEM_DECOMMIT)) {
+            g_pending.fetch_add(p1 - p0, std::memory_order_relaxed);
+            return true;
+        }
+        for (uint64_t p = p0; p < p1; ++p) {
+            g_host[p >> 6].fetch_or(bit(p), std::memory_order_acq_rel);
+            g_lazy[p >> 6].fetch_and(~bit(p), std::memory_order_acq_rel);
+        }
+    }
+    DWORD tmp = 0;
+    protect(at, bytes, was, &tmp);
+    return false;
+#else
+    (void)p0;
+    (void)p1;
+    (void)busy;
+    return false;
+#endif
+}
+
 uint64_t untouched(const void* p, uint64_t n) {
     if (!on()) return 0;
     const uint64_t a = reinterpret_cast<uint64_t>(p);

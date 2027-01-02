@@ -834,6 +834,42 @@ bool heap_commit(uint64_t offset, uint64_t size) {
     return true;
 }
 
+uint64_t release_zero_pages() {
+#if defined(_WIN32)
+    if (!lazy::on()) return 0;
+    constexpr uint64_t kBlock = 64 * 1024;
+    static std::vector<uint8_t> was_zero;   // one per block: all zero at the last call (blocks in use are left alone)
+    static std::mutex one;
+    std::lock_guard only(one);
+    uint64_t given = 0;
+    for (uint64_t off = 0;; off += kBlock) {
+        std::lock_guard lk(g_heap_mu);   // the guest's protect and decommit calls wait; taken anew for each block
+        if (g_section || off + kBlock > g_heap_size) break;
+        const uint64_t p0 = off / kPage;
+        if (!lazy::host(p0)) continue;
+        was_zero.resize(g_heap_size / kBlock);
+        struct Block { uint64_t p0; uint8_t* seen; } block{p0, &was_zero[off / kBlock]};
+        const bool released = ww::with_range_held(kHeapBase + off, kBlock, [](void* ctx, bool (*busy)()) {
+            const Block& b = *static_cast<const Block*>(ctx);
+            const uint64_t addr = kHeapBase + b.p0 * kPage;
+            MEMORY_BASIC_INFORMATION mbi{};
+            if (VirtualQuery(reinterpret_cast<void*>(addr), &mbi, sizeof mbi) != sizeof mbi || mbi.State != MEM_COMMIT ||
+                mbi.Protect != PAGE_READWRITE || reinterpret_cast<uint64_t>(mbi.BaseAddress) + mbi.RegionSize < addr + kBlock)
+                return false;
+            const uint64_t* w = reinterpret_cast<const uint64_t*>(addr);
+            for (size_t i = 0; i < kBlock / sizeof *w; ++i)
+                if (w[i]) { *b.seen = 0; return false; }
+            if (!*b.seen) { *b.seen = 1; return false; }
+            return lazy::release_if_zero(b.p0, b.p0 + kBlock / kPage, busy);
+        }, &block);
+        if (released) given += kBlock;
+    }
+    return given;
+#else
+    return 0;
+#endif
+}
+
 bool heap_decommit(uint64_t offset, uint64_t size) {
     std::lock_guard lk(g_heap_mu);
     if (!g_heap_size) return false;

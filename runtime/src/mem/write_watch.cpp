@@ -692,6 +692,50 @@ void os_slot_release(int slot) {
 }
 }  // namespace
 
+namespace {
+thread_local uint64_t t_held_lo = 0, t_held_hi = 0;
+thread_local int t_held_slot = -1;
+bool others_overlap() {
+    if (g_os_overflow.load(std::memory_order_seq_cst)) return true;
+    for (int i = 0; i < kOsSlots; ++i) {
+        if (i == t_held_slot) continue;
+        const uint64_t h = g_os[i].hi.load(std::memory_order_seq_cst);
+        if (h && g_os[i].lo.load(std::memory_order_seq_cst) < t_held_hi && t_held_lo < h) return true;
+    }
+    return false;
+}
+}  // namespace
+
+bool with_range_held(uint64_t addr, uint64_t size, bool (*fn)(void*, bool (*)()), void* ctx) {
+    const int slot = os_slot_acquire(reinterpret_cast<const void*>(addr), size);
+    if (slot == kOsSlots) {
+        os_slot_release(slot);
+        return false;
+    }
+    t_held_slot = slot;
+    t_held_lo = addr;
+    t_held_hi = addr + size;
+    g_busy.fetch_add(1, std::memory_order_seq_cst);   // keeps the regions alive, as in the fault handler
+    constexpr int kMax = 8;
+    Region* held[kMax];
+    int n = 0;
+    bool ok = true;
+    const int hi = g_hi.load(std::memory_order_seq_cst);
+    for (int i = 0; i < hi && ok; ++i) {
+        Region* r = g_slots[i].load(std::memory_order_seq_cst);
+        if (!r || addr + size <= r->base || addr >= r->base + r->npages * kPage) continue;
+        if (n == kMax) { ok = false; break; }
+        AcquireSRWLockExclusive(&r->lock);
+        held[n++] = r;
+    }
+    const bool result = ok && !others_overlap() && fn(ctx, others_overlap);
+    while (n) ReleaseSRWLockExclusive(&held[--n]->lock);
+    g_busy.fetch_sub(1, std::memory_order_seq_cst);
+    os_slot_release(slot);
+    t_held_slot = -1;
+    return result;
+}
+
 OsWriteScope::OsWriteScope(const void* p, uint64_t n) {
     if (!n) return;
     slot_ = os_slot_acquire(p, n);

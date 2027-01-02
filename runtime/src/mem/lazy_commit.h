@@ -39,6 +39,11 @@ void set_host(uint64_t p0, uint64_t p1);
 // heap_decommit: lazy pages of [p0, p1) go back to "not committed" (no host page to protect). Returns how many there were.
 uint64_t forget(uint64_t p0, uint64_t p1);
 
+// Gives back pages [p0, p1) if all are committed for real, read-write and all zero: they become lazy again (the next access
+// commits them, as zeros). Writers fault and wait while the pages are checked. busy(): true to leave them (an OS call is on
+// them). The caller holds the range against the write tracker (ww::with_range_held).
+bool release_if_zero(uint64_t p0, uint64_t p1, bool (*busy)());
+
 // The bytes from p (page aligned), at most n, in lazy pages of the heap's primary view: nothing has touched them, so they read as zero.
 // 0 when p's page is not lazy. Any thread; cheap for a page that is not lazy.
 uint64_t untouched(const void* p, uint64_t n);

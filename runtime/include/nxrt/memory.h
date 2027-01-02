@@ -91,6 +91,10 @@ bool heap_has_section();                        // false: private memory, no oth
 bool zero_reclaim_on();
 uint64_t heap_reserved();                       // section size
 uint64_t heap_planned();                        // section size, or before the heap exists the size heap_create(0) makes
+// Windows, private heap with lazy commit on (Xbox): gives the host back the 64 KiB blocks of the heap that are committed,
+// read-write and all zero, at this call and the one before. The guest sees no change. Returns the bytes given back.
+// Blocks the write tracker has armed are left. Any host thread; takes seconds on a large heap.
+uint64_t release_zero_pages();
 bool heap_commit(uint64_t offset, uint64_t size);     // commit [kHeapBase+offset, +size) (page granularity)
 uint32_t heap_commit_error();                   // GetLastError of the last heap_commit that failed (0: none failed)
 bool heap_decommit(uint64_t offset, uint64_t size);

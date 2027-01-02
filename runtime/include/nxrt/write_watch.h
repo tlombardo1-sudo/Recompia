@@ -19,6 +19,12 @@
 
 namespace nxrt::mem::ww {
 
+// Runs fn with [addr, addr + size) held still, for a caller that takes pages away (memory.cpp release_zero_pages): an OS-call
+// slot of its own stops new arm() and guard() calls, and each region over the range is locked exclusively, which waits for
+// the ones under way and holds back fault handling. fn gets others(): true while another thread's OS call covers the range.
+// False when the range could not be held (fn not run), else what fn returned.
+bool with_range_held(uint64_t addr, uint64_t size, bool (*fn)(void* ctx, bool (*others)()), void* ctx);
+
 struct Region;
 
 // A region over [addr, addr + size) (page aligned down/up). Null when the range is not inside the heap's primary view or the tracker is
