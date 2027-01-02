@@ -37,6 +37,8 @@ if ($LASTEXITCODE) { throw 'patching the draw-time pipelines failed' }
 
 python (Join-Path $PSScriptRoot 'patch_depth.py') (Join-Path $src 'src\microsoft\vulkan\dzn_image.c')
 if ($LASTEXITCODE) { throw 'patching the depth images failed' }
+python (Join-Path $PSScriptRoot 'patch_half.py') (Join-Path $src 'src\compiler\nir\nir_lower_alu_width.c')
+if ($LASTEXITCODE) { throw 'patching the half unpacking failed' }
 
 $vsRoot = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
 $vcvars = Join-Path $vsRoot 'VC\Auxiliary\Build\vcvarsall.bat'
