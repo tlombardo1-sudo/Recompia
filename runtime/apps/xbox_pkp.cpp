@@ -140,9 +140,9 @@ struct View : winrt::implements<View, IFrameworkViewSource, IFrameworkView> {
             // A section (the runtime's usual heap) can only be committed up to 896 MiB here (Series X, app type Game), private
             // memory up to 4992 MiB: keep the heap in private memory. No alias views of it then, as on Linux.
             _putenv("NXRT_MEMORY_HEAP_SECTION=0");
-            // Tell the game it has less memory, so it asks for a smaller heap: the sizes the Android build uses on 12 GB phones.
+            // Tell the game it has less memory, so it asks for a smaller heap: 8192 MiB is the least it boots with.
             _putenv("NXRT_MEMORY_HEAP_GB=9");
-            _putenv("NXRT_MEMORY_APP_MEMORY_MB=8704");
+            _putenv("NXRT_MEMORY_APP_MEMORY_MB=8192");
             // %APPDATA% is not writable for the app: saves go beside the game.
             _putenv(("NXRT_FS_SAVE_DIR=" + winrt::to_string(game) + "\\save").c_str());
             // Record what holds the memory, twice a second, in LocalState\memory.txt ([diag] soak_csv: one JSON line each).
